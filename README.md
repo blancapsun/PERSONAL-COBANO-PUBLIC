@@ -1,5 +1,13 @@
 # PERSONAL CÓBANO
 
+## Versión 1.7.0 — Edición y eliminación de usuarios
+
+- El administrador puede editar nombre, correo, contraseña, permisos financieros y proyectos asignados de responsables y checadores.
+- Un responsable puede editar las cuentas de checador de su equipo, incluyendo sus datos, contraseña y proyectos permitidos.
+- Se agregó la opción **Eliminar**. Bloquea el acceso y retira la cuenta del listado activo, pero conserva su registro en la base de datos para no perder trabajadores, asistencias, gastos y auditoría relacionados.
+- No se permite eliminar cuentas de administrador principal ni la propia cuenta activa. Al archivar un responsable, se desactivan sus proyectos y se bloquean sus cuentas de checador.
+- El rol permanece fijo durante la edición para proteger el historial; para otro rol se crea una nueva cuenta.
+
 Aplicación web instalable para administrar personal, asistencia, finanzas y proyectos por responsable.
 
 ## Versión 1.6.0 — Proyectos asignados desde Usuarios y permisos
@@ -14,7 +22,7 @@ Aplicación web instalable para administrar personal, asistencia, finanzas y pro
 
 ## Actualizar el ZIP de la aplicación
 
-1. Descarga `PERSONAL_COBANO_1_6.zip` de la entrega de ChatGPT.
+1. Descarga `PERSONAL_COBANO_1_7.zip` de la entrega de ChatGPT.
 2. En GitHub selecciona **Add file → Upload files**.
 3. Sube el ZIP con el nombre exacto `PERSONAL_COBANO.zip`, reemplazando el anterior.
 4. Confirma el commit en la rama `main`.
