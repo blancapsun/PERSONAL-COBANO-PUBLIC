@@ -1,13 +1,28 @@
-# Publicar PERSONAL CÓBANO en Render
+# Despliegue gratuito de PERSONAL CÓBANO
 
-1. Sube el ZIP saneado a la raíz con el nombre exacto `PERSONAL_COBANO.zip`.
-2. En Render conecta GitHub y autoriza este repositorio público.
-3. Selecciona **New → Blueprint** y elige `blancapsun/PERSONAL-COBANO-PUBLIC`.
-4. Render leerá `render.yaml`; define `ADMIN_PASSWORD` como una contraseña propia de al menos 12 caracteres.
-5. Revisa el precio antes de confirmar: la plantilla requiere un servicio Starter y un disco persistente de 1 GB.
-6. Cuando el servicio esté **Live**, abre el dominio HTTPS de Render.
+## Arquitectura
+- Render Free ejecuta el contenedor web, sin disco persistente ni base de datos local.
+- Supabase Free conserva PostgreSQL y un bucket privado de archivos.
+- Las tablas tienen RLS activado sin políticas para bloquear el Data API directo. El backend accede mediante una conexión PostgreSQL secreta; no se envían credenciales de servicio al navegador.
+- Los tickets y fotografías se guardan en el bucket privado `cobano-private` y solo se entregan tras autorización del servidor.
 
-No subas archivos `.env`, bases de datos reales, fotografías faciales, plantillas biométricas ni comprobantes.
-El repositorio es público: todo archivo que agregues podrá ser descargado por cualquier persona.
+## Preparación
+1. Sustituye el archivo `PERSONAL_COBANO.zip` del repositorio por la nueva entrega gratuita de la aplicación, conservando exactamente el mismo nombre.
+2. Crea un proyecto **Free** en https://supabase.com/dashboard.
+3. En Supabase > Connect, copia la cadena **Session pooler** (puerto 5432) y sustituye el marcador de contraseña. Guarda la cadena como `DATABASE_URL`.
+4. En Supabase > Project Settings > API Keys, copia la Project URL como `SUPABASE_URL` y la clave secreta `service_role` como `SUPABASE_SERVICE_ROLE_KEY`. No publiques esa clave.
 
-La versión actual compara descriptores faciales, pero no dispone de prueba de vida robusta/certificada; no debe ser el único control laboral hasta integrar y validar esa protección.
+## Render
+1. En https://dashboard.render.com/ selecciona New > Blueprint.
+2. Conecta el repo `blancapsun/PERSONAL-COBANO-PUBLIC`, rama `main`.
+3. Verifica que el servicio se llame `personal-cobano`, que el plan sea **Free** y que no haya discos ni servicios de pago.
+4. Cuando solicite valores, completa `ADMIN_PASSWORD`, `DATABASE_URL`, `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`.
+5. Render genera `JWT_SECRET` y `BIOMETRIC_ENCRYPTION_KEY` automáticamente. Guarda una copia segura de ambas. No las regeneres después de comenzar a registrar datos.
+6. Confirma únicamente si Render muestra el servicio como **Free** y el importe total es $0.
+7. Abre la URL HTTPS cuando el servicio esté **Live**.
+
+## Límites del plan gratuito
+Render Free se duerme tras 15 minutos sin actividad, puede tardar cerca de un minuto en despertar y su sistema de archivos es efímero. Supabase Free incluye 500 MB de base de datos y 1 GB de almacenamiento de archivos; un proyecto con poca actividad puede pausarse tras una semana. El plan gratis no incluye respaldos automáticos. Revisa las cuotas oficiales y mantén respaldos externos.
+
+## Seguridad
+No subas `.env`, contraseñas, `DATABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, bases de datos reales, fotos faciales, plantillas ni tickets reales a GitHub. El repositorio es público. Las plantillas faciales se cifran con `BIOMETRIC_ENCRYPTION_KEY`; perder o cambiar esa clave impide descifrarlas. La versión no incluye prueba de vida robusta/certificada, por lo que el reconocimiento facial no debe ser el único medio de control de asistencia.
