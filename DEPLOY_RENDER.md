@@ -16,10 +16,10 @@
 1. En https://dashboard.render.com/ selecciona New > Blueprint.
 2. Conecta el repo `blancapsun/PERSONAL-COBANO-PUBLIC`, rama `main`.
 3. Verifica que el servicio se llame `personal-cobano`, que el plan sea **Free** y que no haya discos ni servicios de pago.
-4. Cuando solicite valores, completa `ADMIN_PASSWORD`, `DATABASE_URL`, `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`.
-5. Render genera `JWT_SECRET` y `BIOMETRIC_ENCRYPTION_KEY` automáticamente. Guarda una copia segura de ambas. No las regeneres después de comenzar a registrar datos.
-6. Confirma únicamente si Render muestra el servicio como **Free** y el importe total es $0.
-7. Abre la URL HTTPS cuando el servicio esté **Live**.
+5. Cuando solicite valores, completa `ADMIN_PASSWORD`, `DATABASE_URL`, `DATABASE_SSL_CA`, `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`.
+6. Render genera `JWT_SECRET` y `BIOMETRIC_ENCRYPTION_KEY` automáticamente. Guarda una copia segura de ambas. No las regeneres después de comenzar a registrar datos.
+7. Confirma únicamente si Render muestra el servicio como **Free** y el importe total es $0.
+8. Abre la URL HTTPS cuando el servicio esté **Live**.
 
 ## Límites del plan gratuito
 Render Free se duerme tras 15 minutos sin actividad, puede tardar cerca de un minuto en despertar y su sistema de archivos es efímero. Supabase Free incluye 500 MB de base de datos y 1 GB de almacenamiento de archivos; un proyecto con poca actividad puede pausarse tras una semana. El plan gratis no incluye respaldos automáticos. Revisa las cuotas oficiales y mantén respaldos externos. Render señala que el nivel Free está pensado para pruebas y proyectos pequeños, no para aplicaciones de producción crítica.
