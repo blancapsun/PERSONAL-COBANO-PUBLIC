@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: personal-cobano
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_NAME
+        value: Administrador CÓBANO
+      - key: ADMIN_EMAIL
+        value: admin@cobano.mx
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: DB_PATH
+        value: /var/data/cobano.sqlite
+      - key: UPLOAD_DIR
+        value: /var/data/uploads
+      - key: EXPORT_DIR
+        value: /var/data/exports
+    disk:
+      name: personal-cobano-data
+      mountPath: /var/data
+      sizeGB: 1
