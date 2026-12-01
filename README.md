@@ -1,38 +1,25 @@
 # PERSONAL CÓBANO
 
-Repositorio público para distribuir el código fuente de PERSONAL CÓBANO.
+Aplicación web para el control de personal, asistencia y gastos por responsable.
 
-## Archivos
+## Despliegue gratuito
 
-- `Dockerfile`: construcción de la aplicación para producción.
-- `render.yaml`: configuración de despliegue en Render con disco persistente.
-- `DEPLOY_RENDER.md`: instrucciones de publicación.
-- `PERSONAL_COBANO.zip`: **pendiente de carga manual** del paquete de aplicación saneado.
+Esta versión usa Render Free para ejecutar el servidor y Supabase Free para PostgreSQL y almacenamiento privado. No guarda archivos ni base de datos en el disco efímero de Render.
 
-## Paso pendiente: cargar el paquete fuente
+**Antes de desplegar:** reemplaza `PERSONAL_COBANO.zip` en la raíz del repositorio por la nueva versión gratuita entregada en la conversación. Conserva exactamente ese nombre.
 
-Descarga el archivo saneado desde la entrega de ChatGPT y súbelo a la raíz de este repositorio con el nombre exacto:
+Sigue `DEPLOY_RENDER.md` para conectar Supabase y desplegar el Blueprint en Render. No confirmes ningún plan que no sea **Free** o que indique un importe distinto de $0.
 
-`PERSONAL_COBANO.zip`
+## Funciones
+- Usuarios y permisos por rol.
+- Personal por responsable.
+- Asistencia con hora de entrada, sin hora de salida ni GPS.
+- Símbolos de asistencia y reportes quincenales/mensuales Excel.
+- Gastos privados por responsable y permisos expresos de consulta general.
+- Tickets y fotos en un bucket privado.
+- Plantillas faciales cifradas en PostgreSQL.
 
-En GitHub: **Add file → Upload files** → selecciona el ZIP → **Commit changes** en `main`.
+## Límites y seguridad
+Render Free duerme tras 15 minutos de inactividad y su sistema de archivos es efímero. Supabase Free ofrece 500 MB de PostgreSQL y 1 GB de almacenamiento; puede pausar proyectos inactivos durante una semana y no incluye respaldos automáticos. Programa exportaciones y respaldos externos.
 
-El ZIP ya fue revisado: no contiene contraseña inicial fija ni clave JWT fija. El servidor exige definir `JWT_SECRET` y `ADMIN_PASSWORD` en el entorno.
-
-## Publicar
-
-1. En Render conecta GitHub y autoriza este repositorio.
-2. Selecciona **New → Blueprint** y elige `blancapsun/PERSONAL-COBANO-PUBLIC`.
-3. Define `ADMIN_PASSWORD` como una contraseña propia de al menos 12 caracteres.
-4. Revisa el costo mostrado antes de confirmar: esta configuración requiere un servidor Starter y un disco persistente de 1 GB.
-5. Abre el dominio HTTPS de Render cuando el servicio esté **Live**.
-
-GitHub distribuye el código; no ejecuta por sí mismo el servidor ni aloja la base de datos.
-
-## Seguridad
-
-- Este repositorio es público. Todo archivo subido aquí puede ser descargado por cualquier persona.
-- No subir bases de datos reales, fotografías faciales, plantillas biométricas, tickets, comprobantes, archivos `.env` ni secretos.
-- Configurar los secretos de producción en el panel de Render, nunca en Git.
-- El reconocimiento facial actual compara descriptores, pero no tiene prueba de vida robusta/certificada. No debe ser el único control laboral hasta integrar y validar una protección anti-suplantación.
-- Definir aviso de privacidad, consentimiento, finalidad, retención y eliminación de datos biométricos antes de operar.
+No publiques credenciales, variables de entorno, bases de datos reales, imágenes, comprobantes ni plantillas biométricas. La versión actual no incluye prueba de vida robusta/certificada, así que no debe usarse como único control de asistencia.
