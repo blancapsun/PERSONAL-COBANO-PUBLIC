@@ -24,11 +24,12 @@ La versión nueva cambia SQLite local por PostgreSQL de Supabase y el almacenami
 
 1. Crea un proyecto **Free** en Supabase: https://supabase.com/dashboard.
 2. Copia en Supabase > Connect la cadena **Session pooler** (puerto 5432) y reemplaza el marcador de contraseña. Esta será `DATABASE_URL`.
-3. En Supabase > Project Settings > API Keys, copia Project URL como `SUPABASE_URL` y la clave secreta heredada `service_role` como `SUPABASE_SERVICE_ROLE_KEY`. Guárdala solo en Render; nunca en GitHub ni en el navegador.
-4. En Render selecciona **New → Blueprint** y conecta este repositorio, rama `main`.
-5. Verifica que el plan sea **Free**, que no haya discos y que el importe mostrado sea $0.
-6. Configura `ADMIN_PASSWORD`; Render generará `JWT_SECRET` y `BIOMETRIC_ENCRYPTION_KEY`. Guarda esas claves en un administrador de contraseñas.
-7. Abre el dominio HTTPS cuando Render muestre el servicio como **Live**.
+3. Descarga el certificado raíz en Supabase > Database > Settings > SSL Configuration. Pega el contenido PEM completo en Render como `DATABASE_SSL_CA`; la aplicación valida el certificado TLS del servidor PostgreSQL.
+4. En Supabase > Project Settings > API Keys, copia Project URL como `SUPABASE_URL` y la clave secreta heredada `service_role` como `SUPABASE_SERVICE_ROLE_KEY`. Guárdala solo en Render; nunca en GitHub ni en el navegador.
+5. En Render selecciona **New → Blueprint** y conecta este repositorio, rama `main`.
+6. Verifica que el plan sea **Free**, que no haya discos y que el importe mostrado sea $0.
+7. Configura `ADMIN_PASSWORD`; Render generará `JWT_SECRET` y `BIOMETRIC_ENCRYPTION_KEY`. Guarda esas claves en un administrador de contraseñas.
+8. Abre el dominio HTTPS cuando Render muestre el servicio como **Live**.
 
 Consulta `DEPLOY_RENDER.md` para el procedimiento completo. Render documenta despliegues gratuitos sin pago, aunque sus servicios Free se duermen tras 15 minutos y pierden los archivos locales al reiniciarse; por ello no se utiliza SQLite ni archivos locales como almacenamiento persistente. Supabase Free ofrece 500 MB de base de datos y 1 GB de almacenamiento y puede pausar proyectos tras una semana de poca actividad. No incluye respaldos automáticos. Revisa límites vigentes y realiza respaldos externos.
 
