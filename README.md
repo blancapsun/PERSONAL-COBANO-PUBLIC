@@ -1,45 +1,45 @@
 # PERSONAL CÓBANO
 
-Aplicación web instalable para administrar personal, asistencia, ingresos y gastos de CÓBANO.
+Sistema web para administrar personal, asistencia, finanzas y reportes por responsable.
 
-## Versión 1.3.0 — Semana de control y app móvil
+## Versión 1.4.0 — Panel de personal, incidencias y notificaciones
 
-- Periodo financiero fijo de **sábado a viernes**, conforme al ejemplo solicitado: sábado 28/11/2026 a viernes 04/12/2026; sábado 05/12/2026 inicia una semana nueva.
-- Finanzas muestra el periodo semanal, ingresos, gastos, saldo acumulado y saldo negativo si los gastos superan los ingresos.
-- El tipo de movimiento se presenta como **Ingreso** o **Gasto**.
-- En el perfil de responsable, su nombre aparece automáticamente desde la sesión; el backend asigna el movimiento al usuario autenticado. El administrador puede seleccionar responsable.
-- Dos exportaciones: **semana actual** y **todas las semanas**. El Excel agrupa cada bloque sábado-viernes, conserva el saldo inicial, calcula saldo semanal y acumula saldos.
-- Responsable: exporta solo su propio estado de cuenta. Administrador: descarga resumen general, movimientos de todos y una hoja semanal por responsable (o filtra a una persona).
-- Se incorporó el logotipo Cóbano Forestal y Ambiental y una PWA instalable con icono y accesos directos a Finanzas y Checador.
-- El resultado de reconocimiento facial permanece visible 8 segundos después del registro.
+Esta versión añade:
+- El contador **Personal activo** del panel general se abre para mostrar trabajadores que están activos trabajando y permite filtrar por proyecto.
+- El administrador recibe avisos por bajas del proyecto, descansos, vacaciones, incapacidades y cambios de proyecto.
+- El panel general y las notificaciones avisan cuando un responsable tiene saldo acumulado negativo y necesita recibir fondos.
+- Se quitó la autorización/aprobación de movimientos del flujo de gastos. Los ingresos y gastos se registran directamente; los permisos de consulta siguen controlados por rol en el servidor.
+- La asistencia diaria distingue asistencia, retardo, falta, pendiente, descanso, vacaciones, incapacidad, baja y personal asignado a otro proyecto.
+- El responsable programa descanso, vacaciones e incapacidad por rango de fechas inclusivo.
+- El Excel muestra los símbolos de esos periodos, cuenta como trabajados únicamente asistencia y retardo, y marca la baja solo en su fecha efectiva.
+- Cambio de proyecto: selecciona responsable y proyecto de destino; el trabajador desaparece del directorio anterior y aparece en el nuevo, conservando el historial de transferencias y notificando al administrador y responsables implicados.
 
-## Actualizar el ZIP de la aplicación
+## Actualizar el archivo de aplicación
 
-1. Descarga `PERSONAL_COBANO_1_3.zip` de la entrega de ChatGPT.
-2. En GitHub, selecciona **Add file → Upload files**.
-3. Sube el nuevo paquete y conserva el nombre exacto `PERSONAL_COBANO.zip`, reemplazando el anterior.
-4. Confirma el commit en `main`. Render detectará el cambio y desplegará automáticamente.
-5. Espera a que Render indique **Live** y prueba con movimientos ficticios antes de registrar datos reales.
+La nueva versión debe subirse manualmente como ZIP:
+1. Descarga el paquete `PERSONAL_COBANO_1_4.zip` desde la conversación de ChatGPT.
+2. En GitHub selecciona **Add file → Upload files**.
+3. Sube el ZIP con el nombre exacto `PERSONAL_COBANO.zip`, reemplazando el anterior.
+4. Confirma el commit en la rama `main`.
+5. Render detectará el commit y desplegará automáticamente. Espera a que el servicio quede **Live**.
 
-No descomprimas el ZIP. El Dockerfile copia `PERSONAL_COBANO.zip` desde la raíz del repositorio.
+No descomprimas el archivo; el Dockerfile copia `PERSONAL_COBANO.zip` desde la raíz.
 
-## Arquitectura
+## Arquitectura gratuita
 
-- **Render Free** ejecuta el backend Node.js; puede dormirse después de inactividad y el sistema de archivos local es efímero.
-- **Supabase Free** guarda PostgreSQL y comprobantes/fotografías en un bucket privado.
-- Las consultas de gastos se restringen en el servidor por usuario. Un responsable no recibe movimientos de otro responsable.
-- La conexión PostgreSQL valida TLS con el certificado raíz de Supabase.
+- **Render Free** ejecuta el backend; puede dormirse tras inactividad y el sistema de archivos local es efímero.
+- **Supabase Free** conserva PostgreSQL y almacenamiento privado para fotos y comprobantes.
+- Las consultas y descargas de gastos se restringen en el servidor por usuario. Un responsable no puede consultar ni descargar movimientos de otra persona.
+- El esquema PostgreSQL incluye migraciones no destructivas; conserva los trabajadores, asistencias y movimientos existentes.
 
-## Instalar en el celular
+## Variables de entorno en Render
 
-La aplicación funciona como PWA. En Android/Chrome usa **Instalar app**; en iPhone abre el enlace con Safari, usa **Compartir → Agregar a pantalla de inicio**. El icono usa el emblema del logotipo CÓBANO. Los accesos directos de la PWA incluyen Finanzas y Checador facial.
+`ADMIN_PASSWORD`, `DATABASE_URL`, `DATABASE_SSL_CA`, `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`. Render genera `JWT_SECRET` y `BIOMETRIC_ENCRYPTION_KEY`. Nunca publiques estos valores en GitHub.
 
-Esto instala una aplicación web con icono y ventana independiente; no es un widget nativo de Android/iOS con datos en vivo. Para un widget nativo sería necesario desarrollar una app móvil nativa.
+## Límites y seguridad
 
-## Limitaciones y seguridad
+Render Free puede dormir tras 15 minutos sin actividad. Supabase Free tiene límites de base de datos y almacenamiento, puede pausar proyectos inactivos y no incluye respaldos automáticos. Mantén respaldos externos y comprueba su restauración. La modalidad gratuita es para pruebas y equipos pequeños, no tiene disponibilidad empresarial garantizada.
 
-Render Free puede dormir tras inactividad y Supabase Free tiene límites de base de datos/almacenamiento, puede pausar proyectos inactivos y no incluye copias de seguridad automáticas. Mantén respaldos externos y revisa su restauración. La modalidad gratuita es de prueba/equipo pequeño, no una garantía de disponibilidad empresarial.
+No subas bases de datos, fotografías, descriptores faciales, tickets reales, archivos `.env`, contraseñas, `DATABASE_URL`, `DATABASE_SSL_CA` ni `SUPABASE_SERVICE_ROLE_KEY` a este repositorio público.
 
-No publiques bases de datos, fotografías, descriptores faciales, comprobantes, archivos `.env`, contraseñas, `DATABASE_URL`, `DATABASE_SSL_CA` ni `SUPABASE_SERVICE_ROLE_KEY` en este repositorio público.
-
-El reconocimiento facial compara descriptores cifrados, pero no integra prueba de vida robusta/certificada. No debe ser el único medio de control laboral. Antes de registrar rostros, prepara aviso de privacidad, consentimiento informado y políticas de conservación/eliminación.
+El reconocimiento facial usa descriptores cifrados, pero no incluye prueba de vida robusta/certificada; no debe ser el único control laboral. Antes de registrar rostros, prepara aviso de privacidad, consentimiento informado y reglas de conservación/eliminación.
