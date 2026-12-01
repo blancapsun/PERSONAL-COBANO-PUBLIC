@@ -1,52 +1,59 @@
 # PERSONAL CÓBANO
 
-Sistema web para administración de personal, asistencia, reportes y gastos privados por responsable.
+Aplicación web para administrar personal, asistencia, finanzas y reportes privados por responsable.
 
-## Versión gratuita preparada
+## Versión 1.2.0 — Estado de cuenta semanal y reporte general
 
-La aplicación fue adaptada para:
-- **Render Free**: ejecución del backend Node.js, con suspensión por inactividad.
-- **Supabase Free**: PostgreSQL y Storage privado.
-- Descriptores faciales cifrados con AES-256-GCM antes de guardarse en PostgreSQL.
-- Fotos y tickets dentro de un bucket privado, descargables solo después de validación de permisos del servidor.
-- Tablas con RLS habilitado; el navegador no contiene claves de servicio.
+Esta actualización conserva los ingresos y egresos existentes y modifica la exportación de gastos para que use el formato de estado de cuenta del ejemplo compartido:
 
-## Paso manual obligatorio: reemplazar el ZIP
+- Bloques semanales con encabezado de periodo.
+- Columnas: **FECHA · CONCEPTO · DEPOSITO · CONCEPTO · IMPORTE · SALDO**.
+- El saldo inicial de cada semana se arrastra desde la anterior.
+- Cada ingreso se suma en DEPÓSITO; cada egreso se resta en IMPORTE.
+- El saldo puede ser negativo y se resalta en rojo cuando los egresos superan los ingresos.
 
-Descarga la versión actualizada de la aplicación desde la conversación de ChatGPT y reemplaza el archivo existente `PERSONAL_COBANO.zip` en este repositorio:
-1. **Add file → Upload files**.
-2. Arrastra el nuevo `PERSONAL_COBANO.zip` (no lo descomprimas).
-3. Confirma el commit en `main` y elige reemplazar el archivo existente.
+### Descarga del responsable
+El responsable descarga un libro con su resumen, gráficas y su hoja de estado de cuenta. El servidor limita la consulta a los movimientos del usuario autenticado.
 
-La versión nueva cambia SQLite local por PostgreSQL de Supabase y el almacenamiento local por el bucket privado. **No despliegues la versión anterior del ZIP** con el nuevo Dockerfile.
+### Descarga del administrador
+Al seleccionar **Todos los responsables**, el administrador descarga un libro con:
+1. Resumen general de todos los responsables y gráficas comparativas.
+2. Hoja de movimientos consolidados del periodo.
+3. Una hoja de estado de cuenta semanal por cada responsable activo.
+4. Notas sobre el cálculo del saldo y su interpretación.
 
-## Publicar sin tarjeta
+El administrador también puede filtrar por un solo responsable. La autorización se valida en el servidor; un responsable no puede descargar los movimientos de otra persona.
 
-1. Crea un proyecto **Free** en Supabase: https://supabase.com/dashboard.
-2. Copia en Supabase > Connect la cadena **Session pooler** (puerto 5432) y reemplaza el marcador de contraseña. Esta será `DATABASE_URL`.
-3. Descarga el certificado raíz en Supabase > Database > Settings > SSL Configuration. Pega el contenido PEM completo en Render como `DATABASE_SSL_CA`; la aplicación valida el certificado TLS del servidor PostgreSQL.
-4. En Supabase > Project Settings > API Keys, copia Project URL como `SUPABASE_URL` y la clave secreta heredada `service_role` como `SUPABASE_SERVICE_ROLE_KEY`. Guárdala solo en Render; nunca en GitHub ni en el navegador.
-5. En Render selecciona **New → Blueprint** y conecta este repositorio, rama `main`.
-6. Verifica que el plan sea **Free**, que no haya discos y que el importe mostrado sea $0.
-7. Configura `ADMIN_PASSWORD`; Render generará `JWT_SECRET` y `BIOMETRIC_ENCRYPTION_KEY`. Guarda esas claves en un administrador de contraseñas.
-8. Abre el dominio HTTPS cuando Render muestre el servicio como **Live**.
+## Actualizar el ZIP en este repositorio
 
-Consulta `DEPLOY_RENDER.md` para el procedimiento completo. Render documenta despliegues gratuitos sin pago, aunque sus servicios Free se duermen tras 15 minutos y pierden los archivos locales al reiniciarse; por ello no se utiliza SQLite ni archivos locales como almacenamiento persistente. Supabase Free ofrece 500 MB de base de datos y 1 GB de almacenamiento y puede pausar proyectos tras una semana de poca actividad. No incluye respaldos automáticos. Revisa límites vigentes y realiza respaldos externos.
+1. Descarga el archivo `PERSONAL_COBANO_1_2.zip` de la entrega de ChatGPT.
+2. En GitHub selecciona **Add file → Upload files**.
+3. Sube el ZIP actualizado y conserva el nombre exacto `PERSONAL_COBANO.zip`, reemplazando el anterior.
+4. Confirma el commit en la rama `main`.
+5. Render detectará el cambio y realizará un nuevo despliegue. Espera a que el servicio indique **Live**.
 
-## Funciones
+No descomprimas el archivo. El Dockerfile busca `PERSONAL_COBANO.zip` en la raíz del repositorio.
 
-- Usuarios por rol y permisos.
+## Funciones incluidas
+
+- Usuarios por rol, creación de cuentas y permisos.
 - Registro de trabajadores por responsable.
-- Asistencia: hora de entrada; sin hora de salida ni GPS.
+- Checador facial con nombre y hora visibles durante 6 segundos después de reconocer al trabajador.
+- Asistencia con hora de entrada; sin hora de salida ni GPS.
 - Simbología: ✓ Asistencia, ✕ Falta, R Retardo, P Permiso, I Incapacidad, D Descanso, V Vacaciones.
-- Reportes quincenales y mensuales en Excel con gráficas.
-- Gastos privados por responsable y acceso general solo para usuarios autorizados.
-- Tickets y fotos en almacenamiento privado.
+- Reportes de asistencia quincenales y mensuales en Excel.
+- Ingresos, egresos y saldo acumulado; un saldo negativo identifica dinero propio utilizado o un faltante por aclarar.
+- Tickets y fotografías en almacenamiento privado de Supabase.
 
-## Advertencias
+## Despliegue gratuito
 
-Esta configuración gratuita es para pruebas y proyectos pequeños, no para operación empresarial crítica: puede dormir, pausarse por inactividad o alcanzar cuotas, y Supabase Free no incluye backups automáticos. Haz respaldos externos y comprueba su restauración antes de registrar información real.
+- **Render Free** ejecuta el servidor; puede dormir tras inactividad y su sistema de archivos es efímero.
+- **Supabase Free** almacena PostgreSQL y archivos en un bucket privado; tiene límites de almacenamiento, pausas por inactividad y no incluye backups automáticos.
+- Revisa `DEPLOY_RENDER.md` para conectar las variables y el certificado TLS.
+- Mantén respaldos externos y verifica su restauración. La modalidad gratuita sirve para pruebas y equipos pequeños, no para una operación crítica con disponibilidad garantizada.
 
-El reconocimiento facial actual compara descriptores, pero no incluye prueba de vida robusta/certificada; no debe ser el único medio de asistencia laboral. Antes de usar biometría se requieren aviso de privacidad, consentimiento y políticas de retención/eliminación.
+## Seguridad
 
-No publiques bases de datos reales, fotos, descriptores faciales, tickets, comprobantes, `.env`, contraseñas, `DATABASE_URL` ni `SUPABASE_SERVICE_ROLE_KEY`.
+No subas bases de datos, fotografías, descriptores faciales, tickets reales, archivos `.env`, contraseñas, `DATABASE_URL`, `DATABASE_SSL_CA` ni `SUPABASE_SERVICE_ROLE_KEY` al repositorio público.
+
+El reconocimiento facial cifra las plantillas, pero esta versión no incorpora prueba de vida robusta/certificada. No debe ser el único medio de control laboral. Antes de registrar rostros, prepara aviso de privacidad, consentimiento informado y reglas de conservación/eliminación de datos.
