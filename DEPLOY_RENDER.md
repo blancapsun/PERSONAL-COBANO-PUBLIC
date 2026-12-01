@@ -9,7 +9,7 @@
 ## Preparación
 1. Sustituye el archivo `PERSONAL_COBANO.zip` del repositorio por la nueva entrega gratuita de la aplicación, conservando exactamente el mismo nombre.
 2. Crea un proyecto **Free** en https://supabase.com/dashboard.
-3. En Supabase > Connect, copia la cadena **Session pooler** (puerto 5432) y sustituye el marcador de contraseña. Guarda la cadena como `DATABASE_URL`.
+3. En Supabase > Connect, copia la cadena **Session pooler** (puerto 5432) y sustituye el marcador de contraseña. Si la contraseña contiene símbolos reservados (por ejemplo `@`, `#`, `?` o espacios), codifícalos en formato URL. Guarda la cadena como `DATABASE_URL`.
 4. En Supabase > Project Settings > API Keys, copia la Project URL como `SUPABASE_URL` y la clave secreta `service_role` como `SUPABASE_SERVICE_ROLE_KEY`. No publiques esa clave.
 
 ## Render
@@ -22,7 +22,7 @@
 7. Abre la URL HTTPS cuando el servicio esté **Live**.
 
 ## Límites del plan gratuito
-Render Free se duerme tras 15 minutos sin actividad, puede tardar cerca de un minuto en despertar y su sistema de archivos es efímero. Supabase Free incluye 500 MB de base de datos y 1 GB de almacenamiento de archivos; un proyecto con poca actividad puede pausarse tras una semana. El plan gratis no incluye respaldos automáticos. Revisa las cuotas oficiales y mantén respaldos externos.
+Render Free se duerme tras 15 minutos sin actividad, puede tardar cerca de un minuto en despertar y su sistema de archivos es efímero. Supabase Free incluye 500 MB de base de datos y 1 GB de almacenamiento de archivos; un proyecto con poca actividad puede pausarse tras una semana. El plan gratis no incluye respaldos automáticos. Revisa las cuotas oficiales y mantén respaldos externos. Render señala que el nivel Free está pensado para pruebas y proyectos pequeños, no para aplicaciones de producción crítica.
 
 ## Seguridad
 No subas `.env`, contraseñas, `DATABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, bases de datos reales, fotos faciales, plantillas ni tickets reales a GitHub. El repositorio es público. Las plantillas faciales se cifran con `BIOMETRIC_ENCRYPTION_KEY`; perder o cambiar esa clave impide descifrarlas. La versión no incluye prueba de vida robusta/certificada, por lo que el reconocimiento facial no debe ser el único medio de control de asistencia.
