@@ -2,7 +2,7 @@
 
 Aplicación web instalable para administrar personal, asistencia, proyectos y finanzas de CÓBANO.
 
-## Versión 2.0.0 — Eliminados (papelera de siete días)
+## Versión 2.1.0 — Notificaciones push para administradores
 
 Esta versión permite enviar a **Eliminados** registros de Personal, Asistencia y Finanzas.
 
@@ -13,6 +13,17 @@ Esta versión permite enviar a **Eliminados** registros de Personal, Asistencia 
 - **Después de siete días:** el servidor elimina registros vencidos y sus fotos/comprobantes privados. La tarea corre al iniciar el servicio, cada hora mientras está despierto y al abrir la papelera.
 - La API bloquea la restauración después de siete días y evita restaurar una asistencia duplicada para la misma persona/fecha.
 - La eliminación definitiva de un trabajador también elimina su historial de asistencias, periodos de descanso/vacaciones/incapacidad y transferencias relacionadas. Antes del vencimiento esos datos permanecen y se recuperan al restaurar al trabajador.
+
+
+### Notificaciones push en celulares
+
+- La aplicación envía notificaciones del sistema a los dispositivos suscritos de usuarios con rol **Administrador general** o **Administrador de personal**. Los demás roles no pueden suscribir dispositivos ni reciben push.
+- Los avisos internos del panel se conservan; el push es un canal adicional y se activa por dispositivo desde **Panel general → Avisos y alertas administrativas → Activar notificaciones en este dispositivo**.
+- La pareja VAPID se genera automáticamente una sola vez y se almacena cifrada en PostgreSQL usando una derivación de `JWT_SECRET`. No es necesario agregar claves VAPID en Render. No cambies `JWT_SECRET` después de iniciar el sistema.
+- En Android, abre PERSONAL CÓBANO con Chrome o un navegador compatible, permite las notificaciones y activa el botón dentro de la app.
+- En iPhone/iPad con iOS/iPadOS 16.4 o posterior, abre el sitio en Safari, usa **Compartir → Agregar a pantalla de inicio**, abre el icono instalado y pulsa el botón de activación dentro de la app.
+- Al cerrar sesión, la suscripción push de ese dispositivo se elimina para evitar avisos administrativos en equipos compartidos.
+- El servidor envía un texto genérico en la pantalla bloqueada; el detalle completo permanece dentro de PERSONAL CÓBANO.
 
 ### Nota sobre Render Free
 
