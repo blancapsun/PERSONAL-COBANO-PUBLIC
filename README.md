@@ -1,35 +1,39 @@
 # PERSONAL CÓBANO
 
-Sistema web para administrar personal, asistencia, finanzas y proyectos por responsable.
+Aplicación web instalable para administrar personal, asistencia, proyectos y finanzas de CÓBANO.
 
-## Versión 1.9.0 — Avisos administrativos y asistencia simplificada
+## Versión 2.0.0 — Eliminados (papelera de siete días)
 
-- Las notificaciones y alertas de saldo negativo solo son visibles para **Administrador general** y **Administrador de personal**; los endpoints de notificaciones también están restringidos a esos roles.
-- Los responsables ven información de su propio personal, asistencia e ingresos/gastos/saldo. Los checadores ven el conteo de trabajadores y asistencias de hoy únicamente en sus proyectos asignados. Los usuarios de consulta solo ven datos financieros con permiso expreso.
-- Se mantiene fuera del Panel general el total de gastos generales.
-- Asistencia se divide en lista diaria y concentrado por persona, con vista primera quincena, segunda quincena o mes completo.
-- Descansos, vacaciones e incapacidades se programan desde el expediente de Personal y aparecen automáticamente en los días correspondientes.
-- La baja se marca únicamente en su fecha efectiva.
-- Se puede eliminar la asistencia del periodo mostrado con confirmación y motivo; la operación queda auditada y avisa a los administradores.
-- Las correcciones de asistencia requieren motivo, se registran en auditoría y generan aviso administrativo.
-- Navegación móvil: cada módulo se agrega al historial del navegador, para que Atrás del teléfono y los gestos de navegación regresen a la vista anterior.
-- Service worker y recursos estáticos actualizados a versión 1.9.0.
+Esta versión permite enviar a **Eliminados** registros de Personal, Asistencia y Finanzas.
+
+- **Personal:** al eliminar un trabajador, queda en papelera durante siete días. Si se restaura dentro del plazo, recupera su estado anterior y vuelve a mostrarse junto con su historial.
+- **Asistencia:** se pueden enviar a papelera registros individuales o un periodo completo. Mientras están en papelera, no cuentan en las vistas ni en los reportes.
+- **Finanzas:** se pueden enviar ingresos y gastos a papelera. El saldo se recalcula sin incluir los movimientos eliminados.
+- **Módulo Eliminados:** filtra por Personal, Asistencia y Finanzas; muestra fecha, motivo y tiempo restante; permite restaurar o eliminar definitivamente.
+- **Después de siete días:** el servidor elimina registros vencidos y sus fotos/comprobantes privados. La tarea corre al iniciar el servicio, cada hora mientras está despierto y al abrir la papelera.
+- La API bloquea la restauración después de siete días y evita restaurar una asistencia duplicada para la misma persona/fecha.
+- La eliminación definitiva de un trabajador también elimina su historial de asistencias, periodos de descanso/vacaciones/incapacidad y transferencias relacionadas. Antes del vencimiento esos datos permanecen y se recuperan al restaurar al trabajador.
+
+### Nota sobre Render Free
+
+Render Free puede suspender el servicio por inactividad. Si un elemento vence mientras el servicio duerme, la purga automática se ejecuta al despertar o al abrir la papelera; puede ocurrir un poco después de las 7 × 24 horas. La API ya no permite restaurarlo después del vencimiento.
 
 ## Actualizar la aplicación
 
-1. Descarga el paquete `PERSONAL_COBANO_1_9.zip` de la entrega de ChatGPT.
-2. En GitHub selecciona **Add file → Upload files**.
+1. Descarga `PERSONAL_COBANO_2_0.zip` desde la entrega de ChatGPT.
+2. En este repositorio selecciona **Add file → Upload files**.
 3. Sube el ZIP y reemplaza el archivo existente con el nombre exacto `PERSONAL_COBANO.zip` en la raíz.
 4. Confirma el commit en la rama `main`.
-5. Render desplegará el nuevo commit. Espera a que aparezca **Live**.
-6. Actualiza el navegador con `Ctrl + Shift + R`. Si la app está instalada como PWA, ciérrala completamente y vuelve a abrirla.
+5. Render detectará el commit y desplegará automáticamente. Espera a que el servicio quede **Live**.
+6. Recarga con `Ctrl + Shift + R`; si está instalada como PWA, ciérrala completamente y vuelve a abrirla.
 
-No descomprimas el ZIP: el Dockerfile lo extrae dentro de la carpeta `personal_cobano/`.
+No descomprimas el ZIP. El Dockerfile de la raíz lo extrae desde `PERSONAL_COBANO.zip`.
 
-## Datos y seguridad
+## Arquitectura y seguridad
 
-- Esta actualización no elimina ni cambia el esquema de Supabase ni los registros existentes.
-- Avisos antiguos dirigidos a responsables dejarán de ser visibles mediante la API; solo los leen admin y personal_admin.
-- No subas bases de datos, fotos, descriptores faciales, tickets reales, archivos `.env`, contraseñas, `DATABASE_URL`, `DATABASE_SSL_CA` ni `SUPABASE_SERVICE_ROLE_KEY` al repositorio público.
-- El reconocimiento facial compara descriptores cifrados, pero no incorpora prueba de vida robusta/certificada. No debe ser el único medio de control laboral.
-- Render Free puede dormir tras inactividad y Supabase Free tiene límites y no incluye respaldos automáticos completos. Mantén respaldos externos y prueba su restauración.
+- Render Free ejecuta el backend Node.js.
+- Supabase conserva PostgreSQL y el almacenamiento privado para fotos y comprobantes.
+- Esta actualización aplica migraciones no destructivas; no requiere borrar ni recrear Supabase.
+- No publiques bases de datos, fotografías, descriptores faciales, comprobantes, archivos `.env`, contraseñas, `DATABASE_URL`, `DATABASE_SSL_CA` ni `SUPABASE_SERVICE_ROLE_KEY` en este repositorio público.
+- Los planes gratuitos pueden dormir, pausarse por inactividad o alcanzar sus cuotas. Mantén copias de seguridad externas y comprueba su restauración.
+- El reconocimiento facial no integra prueba de vida robusta/certificada y no debe ser el único control laboral.
