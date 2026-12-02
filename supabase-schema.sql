@@ -101,6 +101,25 @@ CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance(attendance_date);
 CREATE INDEX IF NOT EXISTS idx_personnel_responsible ON personnel(responsible_user_id);
 CREATE INDEX IF NOT EXISTS idx_expenses_responsible ON expenses(responsible_user_id);
 CREATE INDEX IF NOT EXISTS idx_expenses_movement_type ON expenses(movement_type);
+-- Papelera de siete días: migración no destructiva.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ALTER TABLE personnel ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ALTER TABLE personnel ADD COLUMN IF NOT EXISTS deleted_by INTEGER;
+ALTER TABLE personnel ADD COLUMN IF NOT EXISTS delete_reason TEXT;
+ALTER TABLE personnel ADD COLUMN IF NOT EXISTS deleted_previous_active BOOLEAN;
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS deleted_by INTEGER;
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS delete_reason TEXT;
+ALTER TABLE attendance DROP CONSTRAINT IF EXISTS attendance_personnel_id_attendance_date_key;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_attendance_active_personnel_day
+ ON attendance(personnel_id,attendance_date) WHERE deleted_at IS NULL;
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS deleted_by INTEGER;
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS delete_reason TEXT;
+CREATE INDEX IF NOT EXISTS idx_personnel_deleted_at ON personnel(deleted_at);
+CREATE INDEX IF NOT EXISTS idx_attendance_deleted_at ON attendance(deleted_at);
+CREATE INDEX IF NOT EXISTS idx_expenses_deleted_at ON expenses(deleted_at);
+
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE user_project_assignments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE responsible_projects ENABLE ROW LEVEL SECURITY;
