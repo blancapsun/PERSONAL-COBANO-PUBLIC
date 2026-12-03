@@ -1300,32 +1300,23 @@ app.post('/api/attendance/face-checkin', auth, only('admin', 'personal_admin', '
 
 // Cash movements: incomes and expenses share a ledger. Authorization is always enforced server-side.
 async function listExpenseMovements(user, filters = {}) {
-  let sql = `SELECT e.id,e.responsible_user_id,e.project,e.expense_date,e.category,e.description,e.amount,
-                    e.payment_method,e.notes,e.receipt_path,e.movement_type,
-                    u.name AS responsible_name
-             FROM expenses e JOIN users u ON u.id=e.responsible_user_id WHERE e.deleted_at IS NULL`;
-  const args = [];
-  if (!canViewAllExpenses(user)) {
-    args.push(user.id); sql += ` AND e.responsible_user_id=$${args.length}`;
-  } else if (filters.responsible_user_id) {
-    const rid = Number(filters.responsible_user_id);
-    if (!Number.isInteger(rid) || rid <= 0) throw new Error('Responsable inválido.');
-    args.push(rid); sql += ` AND e.responsible_user_id=$${args.length}`;
+  let sql = "SELECT e.id,e.responsible_user_id,e.project,e.expense_date,e.category,e.description,e.amount,e.payment_method,e.notes,e.receipt_path,e.movement_type,e.checker_user_id,u.name AS responsible_name,c.name AS checker_name FROM expenses e JOIN users u ON u.id=e.responsible_user_id LEFT JOIN users c ON c.id=e.checker_user_id WHERE e.deleted_at IS NULL";
+  const args=[];
+  if(user.role==='checador'){
+    if(!user.can_register_expenses)throw Object.assign(new Error('El administrador no ha autorizado los gastos.'),{status:403});
+    args.push(user.id);sql+=' AND e.checker_user_id=$'+args.length;
+  }else if(!canViewAllExpenses(user)){
+    args.push(user.id);sql+=' AND e.responsible_user_id=$'+args.length;
+  }else if(filters.responsible_user_id){
+    const rid=Number(filters.responsible_user_id);if(!Number.isInteger(rid)||rid<=0)throw new Error('Responsable inválido.');
+    args.push(rid);sql+=' AND e.responsible_user_id=$'+args.length;
   }
-  if (filters.from) { args.push(filters.from); sql += ` AND e.expense_date >= $${args.length}`; }
-  if (filters.to) { args.push(filters.to); sql += ` AND e.expense_date <= $${args.length}`; }
-  if (filters.movement_type && ['INGRESO','EGRESO'].includes(filters.movement_type)) {
-    args.push(filters.movement_type); sql += ` AND e.movement_type=$${args.length}`;
-  }
-  sql += ' ORDER BY e.expense_date DESC,e.id DESC';
-  const r = await pool.query(sql, args);
-  return r.rows.map(x => ({
-    ...x,
-    id: Number(x.id), responsible_user_id: Number(x.responsible_user_id), amount: Number(x.amount),
-    expense_date: String(x.expense_date).slice(0, 10),
-    movement_type: x.movement_type || 'EGRESO',
-    receipt_url: x.receipt_path ? `/api/receipts/${x.id}` : null
-  }));
+  if(filters.from){args.push(filters.from);sql+=' AND e.expense_date >= $'+args.length;}
+  if(filters.to){args.push(filters.to);sql+=' AND e.expense_date <= $'+args.length;}
+  if(filters.movement_type&&['INGRESO','EGRESO'].includes(filters.movement_type)){args.push(filters.movement_type);sql+=' AND e.movement_type=$'+args.length;}
+  sql+=' ORDER BY e.expense_date DESC,e.id DESC';
+  const r=await pool.query(sql,args);
+  return r.rows.map(x=>({...x,id:Number(x.id),responsible_user_id:Number(x.responsible_user_id),amount:Number(x.amount),checker_user_id:x.checker_user_id==null?null:Number(x.checker_user_id),expense_date:String(x.expense_date).slice(0,10),movement_type:x.movement_type||'EGRESO',receipt_url:x.receipt_path?'/api/receipts/'+x.id:null}));
 }
 app.get('/api/expenses', auth, asyncRoute(async (req, res) => {
   const rows = await listExpenseMovements(req.user, {
