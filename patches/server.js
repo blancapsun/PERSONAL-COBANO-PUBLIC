@@ -895,7 +895,7 @@ app.delete('/api/users/:id', auth, only('admin'), asyncRoute(async (req,res)=>{
 app.get('/api/personnel', auth, asyncRoute(async (req, res) => {
   if (req.user.role === 'checador' || req.user.role === 'consulta') return res.status(403).json({ error: 'No tienes acceso al directorio de personal.' });
   const asOf=validISODate(String(req.query.date||''))?String(req.query.date):mexicoTodayISO();
-  let sql = `SELECT p.id,p.name,p.curp,p.phone,p.position,p.project,p.responsible_user_id,p.photo_path,p.active,p.hired_on,p.terminated_on,p.termination_note,u.name AS responsible_name, CASE WHEN p.face_descriptor IS NULL THEN 0 ELSE 1 END AS has_face,
+  let sql = `SELECT p.id,p.name,p.curp,p.phone,p.position,p.project,p.responsible_user_id,p.photo_path,p.active,p.hired_on,p.terminated_on,p.termination_note,u.name AS responsible_name, CASE WHEN p.face_descriptor IS NULL THEN 0 ELSE 1 END AS has_face, (p.imss_document_path IS NOT NULL) AS has_imss_document,(p.tax_certificate_path IS NOT NULL) AS has_tax_certificate,(p.ine_front_path IS NOT NULL) AS has_ine_front,(p.ine_back_path IS NOT NULL) AS has_ine_back,
     CASE WHEN p.terminated_on IS NOT NULL THEN 'BAJA'
       WHEN sp.status IS NOT NULL THEN sp.status
       WHEN p.active=TRUE THEN 'ACTIVO' ELSE 'INACTIVO' END AS current_status
@@ -1100,6 +1100,65 @@ app.post('/api/personnel/:id/photo', auth, only('admin', 'personal_admin', 'resp
   res.json({ ok: true, photo_url: `/api/files/${encodeURIComponent(key)}` });
 }));
 
+const PERSONNEL_DOCUMENTS={
+  imss:{column:'imss_document_path',label:'Documento IMSS'},
+  constancia_fiscal:{column:'tax_certificate_path',label:'Constancia de situación fiscal'},
+  ine_frente:{column:'ine_front_path',label:'INE — frente'},
+  ine_reverso:{column:'ine_back_path',label:'INE — reverso'}
+};
+async function authorizePersonnelDocument(req,res,id){
+  const person=(await pool.query('SELECT id,name,responsible_user_id FROM personnel WHERE id=$1 AND deleted_at IS NULL',[id])).rows[0];
+  if(!person){res.status(404).json({error:'Trabajador no encontrado.'});return null;}
+  if(req.user.role==='responsable'&&Number(person.responsible_user_id)!==Number(req.user.id)){
+    res.status(403).json({error:'Este trabajador no pertenece a tu equipo.'});return null;
+  }
+  if(!['admin','personal_admin','jefe','responsable'].includes(req.user.role)){
+    res.status(403).json({error:'No tienes autorización para consultar expedientes de personal.'});return null;
+  }
+  return person;
+}
+app.get('/api/personnel/:id/documents',auth,only('admin','personal_admin','jefe','responsable'),asyncRoute(async(req,res)=>{
+  const id=Number(req.params.id);
+  if(!Number.isInteger(id)||id<=0)return res.status(400).json({error:'Identificador de trabajador inválido.'});
+  const person=await authorizePersonnelDocument(req,res,id);if(!person)return;
+  const row=(await pool.query('SELECT imss_document_path,tax_certificate_path,ine_front_path,ine_back_path FROM personnel WHERE id=$1',[id])).rows[0];
+  res.json({
+    imss:!!row.imss_document_path,
+    constancia_fiscal:!!row.tax_certificate_path,
+    ine_frente:!!row.ine_front_path,
+    ine_reverso:!!row.ine_back_path
+  });
+}));
+app.post('/api/personnel/:id/documents/:type',auth,only('admin','personal_admin','jefe','responsable'),upload.single('file'),asyncRoute(async(req,res)=>{
+  const id=Number(req.params.id),type=String(req.params.type||''),doc=PERSONNEL_DOCUMENTS[type];
+  if(!Number.isInteger(id)||id<=0)return res.status(400).json({error:'Identificador de trabajador inválido.'});
+  if(!doc)return res.status(400).json({error:'Tipo de documento no válido.'});
+  const person=await authorizePersonnelDocument(req,res,id);if(!person)return;
+  if(!req.file)return res.status(400).json({error:'Selecciona un archivo PDF, JPG, PNG o WEBP.'});
+  const old=(await pool.query('SELECT '+doc.column+' AS path FROM personnel WHERE id=$1',[id])).rows[0];
+  const key=await uploadObject(req.file,'person-'+id+'-'+type);
+  try{
+    await pool.query('UPDATE personnel SET '+doc.column+'=$1 WHERE id=$2',[key,id]);
+  }catch(e){await deleteObject(key);throw e;}
+  if(old?.path)await deleteObject(old.path);
+  await audit(req.user.id,'SUBIR_DOCUMENTO_PERSONAL','personnel',id,doc.label);
+  res.status(201).json({ok:true,uploaded:true});
+}));
+app.get('/api/personnel/:id/documents/:type',auth,only('admin','personal_admin','jefe','responsable'),asyncRoute(async(req,res)=>{
+  const id=Number(req.params.id),type=String(req.params.type||''),doc=PERSONNEL_DOCUMENTS[type];
+  if(!Number.isInteger(id)||id<=0)return res.status(400).json({error:'Identificador de trabajador inválido.'});
+  if(!doc)return res.status(400).json({error:'Tipo de documento no válido.'});
+  const person=await authorizePersonnelDocument(req,res,id);if(!person)return;
+  const row=(await pool.query('SELECT '+doc.column+' AS path FROM personnel WHERE id=$1',[id])).rows[0];
+  if(!row?.path)return res.status(404).json({error:'Este documento todavía no está registrado.'});
+  const file=await getObject(row.path);
+  if(!file)return res.status(404).json({error:'El archivo privado ya no está disponible.'});
+  await audit(req.user.id,'CONSULTAR_DOCUMENTO_PERSONAL','personnel',id,doc.label);
+  res.setHeader('Content-Type',file.contentType);
+  res.setHeader('Content-Disposition','inline; filename="'+doc.label.replace(/[^a-zA-Z0-9 _-]/g,'')+'"');
+  res.setHeader('Cache-Control','private, no-store, max-age=0');
+  res.send(file.buffer);
+}));
 // Daily personnel overview combines attendance, scheduled leave, project assignment and same-day termination.
 app.get('/api/checker/roster', auth, only('admin','personal_admin','responsable','checador'), asyncRoute(async(req,res)=>{
   const project=String(req.query.project||'').trim();
