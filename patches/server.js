@@ -1395,45 +1395,45 @@ app.get('/api/checker-funds',auth,asyncRoute(async(req,res)=>{
 }));
 
 app.post('/api/checker-funds/transfers',auth,only('responsable'),asyncRoute(async(req,res)=>{
-  const b=req.body||{};
-  const checkerId=Number(b.checker_user_id||0);
-  const project=String(b.project||'').trim();
-  const amount=Number(b.amount);
-  const transferDate=String(b.transfer_date||mexicoTodayISO());
-  const description=String(b.description||'').trim();
+  const b=req.body||{},checkerId=Number(b.checker_user_id||0),project=String(b.project||'').trim();
+  const amount=Number(b.amount),transferDate=String(b.transfer_date||mexicoTodayISO()),description=String(b.description||'').trim();
   if(!Number.isInteger(checkerId)||checkerId<=0)return res.status(400).json({error:'Selecciona un checador válido.'});
   if(!project||project.length>120)return res.status(400).json({error:'Selecciona un proyecto autorizado.'});
   if(!Number.isFinite(amount)||amount<=0)return res.status(400).json({error:'El importe debe ser mayor que cero.'});
-  if(!validISODate(transferDate)||transferDate>mexicoTodayISO())return res.status(400).json({error:'La fecha de entrega debe ser válida y no puede ser futura.'});
+  if(!validISODate(transferDate)||transferDate>mexicoTodayISO())return res.status(400).json({error:'La fecha debe ser válida y no puede ser futura.'});
   if(description.length>240)return res.status(400).json({error:'El concepto debe tener máximo 240 caracteres.'});
-
-  const ownerId=Number(req.user.id);
-  const client=await pool.connect();
-  let transferRow,checkerName,ownerName;
+  const ownerId=Number(req.user.id),client=await pool.connect();
+  let row,checkerName,ownerName;
   try{
     await client.query('BEGIN');
-    const owner=(await client.query(`
-      SELECT id,name FROM users
-      WHERE id=$1 AND role='responsable' AND active=TRUE AND deleted_at IS NULL
-      FOR UPDATE
-    `,[ownerId])).rows[0];
-    if(!owner)throw Object.assign(new Error('La cuenta del responsable ya no está activa.'),{status:403});
+    const owner=(await client.query("SELECT id,name FROM users WHERE id=$1 AND role='responsable' AND active=TRUE AND deleted_at IS NULL FOR UPDATE",[ownerId])).rows[0];
+    if(!owner)throw Object.assign(new Error('La cuenta del responsable no está activa.'),{status:403});
     ownerName=owner.name;
-    const checker=(await client.query(`
-      SELECT id,name FROM users
-      WHERE id=$1 AND role='checador' AND checker_owner_id=$2
-        AND active=TRUE AND deleted_at IS NULL AND can_register_expenses=TRUE
-      FOR UPDATE
-    `,[checkerId,ownerId])).rows[0];
-    if(!checker)throw Object.assign(new Error('Este checador no está activo o no tiene autorización para registrar gastos.'),{status:403});
+    const checker=(await client.query("SELECT id,name FROM users WHERE id=$1 AND role='checador' AND checker_owner_id=$2 AND active=TRUE AND deleted_at IS NULL AND can_register_expenses=TRUE FOR UPDATE",[checkerId,ownerId])).rows[0];
+    if(!checker)throw Object.assign(new Error('El checador no está activo o no tiene permiso para registrar gastos.'),{status:403});
     checkerName=checker.name;
-    const assignment=(await client.query(`
-      SELECT 1 FROM user_project_assignments
-      WHERE user_id=$1 AND responsible_user_id=$2 AND project_name=$3
-    `,[checkerId,ownerId,project])).rows[0];
+    const assignment=(await client.query('SELECT 1 FROM user_project_assignments WHERE user_id=$1 AND responsible_user_id=$2 AND project_name=$3',[checkerId,ownerId,project])).rows[0];
     if(!assignment)throw Object.assign(new Error('El proyecto no está autorizado para este checador.'),{status:400});
     const available=await responsibleAvailableBalance(client,ownerId);
-    if(amount>available+0.009)throw Object.assign(new Error('No tienes saldo suficiente para compartir. Tu disponible es 
+    if(amount>available+0.009)throw Object.assign(new Error('Saldo insuficiente. Disponible: $'+Math.max(0,available).toFixed(2)),{status:409});
+    row=(await client.query('INSERT INTO checker_fund_transfers(responsible_user_id,checker_user_id,project,transfer_date,amount,description,created_by_user_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,transfer_date,project,amount,description',[ownerId,checkerId,project,transferDate,amount,description,req.user.id])).rows[0];
+    const msg=ownerName+' te entregó '+new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).format(Number(row.amount))+' para el proyecto '+project+'.'+(description?' Concepto: '+description+'.':'');
+    await client.query("INSERT INTO notifications(user_id,type,title,message,entity,entity_id,dedupe_key) VALUES($1,'FONDO_RECIBIDO',$2,$3,'checker_fund_transfers',$4,$5)",[checkerId,'Recibiste fondos de tu responsable',msg,Number(row.id),'checker-fund-transfer:'+row.id]);
+    await client.query('COMMIT');
+  }catch(e){
+    await client.query('ROLLBACK').catch(()=>{});
+    if(e.status)return res.status(e.status).json({error:e.message});
+    throw e;
+  }finally{client.release();}
+  await audit(req.user.id,'ENTREGAR_FONDOS_CHECADOR','checker_fund_transfers',Number(row.id),'checador='+checkerId+'; proyecto='+project+'; monto='+Number(row.amount).toFixed(2));
+  await syncNegativeBalanceNotifications(ownerId);
+  try{
+    const formatted=new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).format(Number(row.amount));
+    await notifyAdmins('FONDO_ENTREGADO_CHECADOR','Fondos entregados a un checador',ownerName+' entregó '+formatted+' a '+checkerName+' para el proyecto '+project+'.','checker_fund_transfers',Number(row.id),'checker-fund-transfer:'+row.id);
+  }catch(e){console.error('No se pudo notificar la entrega de fondos:',e.message);}
+  res.status(201).json({ok:true,id:Number(row.id),checker_user_id:checkerId,checker_name:checkerName,transfer_date:String(row.transfer_date).slice(0,10),project,amount:Number(row.amount)});
+}));
+
   let sql = "SELECT e.id,e.responsible_user_id,e.project,e.expense_date,e.category,e.description,e.amount,e.payment_method,e.notes,e.receipt_path,e.movement_type,e.checker_user_id,u.name AS responsible_name,c.name AS checker_name FROM expenses e JOIN users u ON u.id=e.responsible_user_id LEFT JOIN users c ON c.id=e.checker_user_id WHERE e.deleted_at IS NULL";
   const args=[];
   if(user.role==='checador'){
