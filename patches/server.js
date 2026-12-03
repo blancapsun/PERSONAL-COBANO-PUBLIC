@@ -671,7 +671,7 @@ app.get('/api/projects', auth, asyncRoute(async (req,res)=>{
       FROM user_project_assignments a
       JOIN responsible_projects rp ON rp.responsible_user_id=a.responsible_user_id AND rp.project_name=a.project_name AND rp.active=TRUE
       WHERE a.user_id=$1 ORDER BY a.project_name`,[req.user.id])).rows;
-  } else if(['admin','personal_admin'].includes(req.user.role)){
+  } else if(['admin','personal_admin','jefe'].includes(req.user.role)){
     const ownerId=Number(req.query.responsible_id||0);
     if(ownerId){
       const owner=(await pool.query("SELECT id FROM users WHERE id=$1 AND role='responsable' AND active=TRUE",[ownerId])).rows[0];
@@ -1214,9 +1214,9 @@ app.get('/api/attendance/overview', auth, only('admin','personal_admin','jefe','
     LEFT JOIN attendance a ON a.personnel_id=p.id AND a.attendance_date=$1::date AND a.deleted_at IS NULL
     LEFT JOIN LATERAL (SELECT status,start_date,end_date FROM personnel_status_periods x WHERE x.personnel_id=p.id AND x.start_date<=$1::date AND x.end_date>=$1::date ORDER BY x.id DESC LIMIT 1) sp ON TRUE
     WHERE p.deleted_at IS NULL AND (p.active=TRUE OR (p.terminated_on IS NOT NULL AND p.terminated_on >= $1::date))`;
-  if(req.user.role==='responsable'){args.push(req.user.id);sql+=` AND p.responsible_user_id=${args.length}`;}
-  else if(req.query.responsible_user_id){const rid=Number(req.query.responsible_user_id);if(!Number.isInteger(rid)||rid<=0)return res.status(400).json({error:'Responsable inválido.'});args.push(rid);sql+=` AND p.responsible_user_id=${args.length}`;}
-  if(project){args.push(project);sql+=` AND p.project=${args.length}`;}
+  if(req.user.role==='responsable'){args.push(req.user.id);sql+=` AND p.responsible_user_id=$${args.length}`;}
+  else if(req.query.responsible_user_id){const rid=Number(req.query.responsible_user_id);if(!Number.isInteger(rid)||rid<=0)return res.status(400).json({error:'Responsable inválido.'});args.push(rid);sql+=` AND p.responsible_user_id=$${args.length}`;}
+  if(project){sql+=' AND p.project=$2';}
   sql+=' ORDER BY p.project,p.name';
   const r=await pool.query(sql,args);
   res.json(r.rows.map(x=>({...x,id:Number(x.id),responsible_user_id:Number(x.responsible_user_id),attendance_id:x.attendance_id?Number(x.attendance_id):null,
@@ -1228,18 +1228,18 @@ app.get('/api/attendance/overview', auth, only('admin','personal_admin','jefe','
 async function attendanceRows(user, from, to, filters={}) {
   let sql = `SELECT a.id,a.personnel_id,p.name AS personnel_name,a.attendance_date,a.entry_time,a.status,a.project,a.note,a.responsible_user_id,u.name AS responsible_name FROM attendance a JOIN personnel p ON p.id=a.personnel_id JOIN users u ON u.id=a.responsible_user_id WHERE a.deleted_at IS NULL AND p.deleted_at IS NULL`;
   const args = [];
-  if (user.role === 'responsable') { args.push(user.id); sql += ` AND p.responsible_user_id=${args.length}`; }
+  if (user.role === 'responsable') { args.push(user.id); sql += ` AND p.responsible_user_id=$${args.length}`; }
   else if(filters.responsible_user_id){
     const rid=Number(filters.responsible_user_id);if(!Number.isInteger(rid)||rid<=0)throw new Error('Responsable inválido.');
     if(user.role==='jefe'){
       const allowed=(await pool.query("SELECT 1 FROM users WHERE id=$1 AND role='responsable' AND active=TRUE AND deleted_at IS NULL",[rid])).rows[0];
       if(!allowed)throw Object.assign(new Error('Responsable inválido.'),{status:403});
     }
-    args.push(rid);sql+=` AND p.responsible_user_id=${args.length}`;
+    args.push(rid);sql+=` AND p.responsible_user_id=$${args.length}`;
   }
-  if(filters.project){args.push(String(filters.project));sql+=` AND a.project=${args.length}`;}
-  if (from) { args.push(from); sql += ` AND a.attendance_date >= ${args.length}`; }
-  if (to) { args.push(to); sql += ` AND a.attendance_date <= ${args.length}`; }
+  if(filters.project){args.push(String(filters.project));sql+=` AND a.project=$${args.length}`;}
+  if (from) { args.push(from); sql += ` AND a.attendance_date >= $${args.length}`; }
+  if (to) { args.push(to); sql += ` AND a.attendance_date <= $${args.length}`; }
   sql += ' ORDER BY a.attendance_date DESC,a.entry_time DESC,p.name';
   const r = await pool.query(sql, args);
   return r.rows.map(x => ({ ...x, id: Number(x.id), personnel_id: Number(x.personnel_id), responsible_user_id: Number(x.responsible_user_id), attendance_date: String(x.attendance_date).slice(0, 10), entry_time: x.entry_time ? String(x.entry_time).slice(0, 5) : null }));
@@ -1895,21 +1895,21 @@ app.get('/api/reports/export.xlsx', auth, only('admin', 'personal_admin', 'jefe'
   const dateTo = `${month}-${String(endDay).padStart(2, '0')}`;
   let peopleSql = `SELECT p.id,p.name,p.project,p.responsible_user_id,p.active,p.terminated_on,u.name AS responsible_name FROM personnel p JOIN users u ON u.id=p.responsible_user_id WHERE p.deleted_at IS NULL AND (p.active=TRUE OR p.terminated_on BETWEEN $1 AND $2)`;
   const pArgs = [dateFrom,dateTo];
-  if (req.user.role === 'responsable') { pArgs.push(req.user.id); peopleSql += ` AND p.responsible_user_id=${pArgs.length}`; }
-  else if(req.query.responsible_user_id){const rid=Number(req.query.responsible_user_id);if(!Number.isInteger(rid)||rid<=0)return res.status(400).json({error:'Responsable inválido.'});pArgs.push(rid);peopleSql+=` AND p.responsible_user_id=${pArgs.length}`;}
-  if(req.query.project){pArgs.push(String(req.query.project));peopleSql+=` AND p.project=${pArgs.length}`;}
+  if (req.user.role === 'responsable') { pArgs.push(req.user.id); peopleSql += ` AND p.responsible_user_id=$${pArgs.length}`; }
+  else if(req.query.responsible_user_id){const rid=Number(req.query.responsible_user_id);if(!Number.isInteger(rid)||rid<=0)return res.status(400).json({error:'Responsable inválido.'});pArgs.push(rid);peopleSql+=` AND p.responsible_user_id=$${pArgs.length}`;}
+  if(req.query.project){pArgs.push(String(req.query.project));peopleSql+=` AND p.project=$${pArgs.length}`;}
   const people = (await pool.query(peopleSql + ' ORDER BY p.name', pArgs)).rows.map(p => ({ ...p, id: Number(p.id), responsible_user_id: Number(p.responsible_user_id), terminated_on:p.terminated_on?String(p.terminated_on).slice(0,10):null }));
   const aArgs = [dateFrom, dateTo];
   let attSql = 'SELECT a.personnel_id,a.attendance_date,a.entry_time,a.status,a.project FROM attendance a JOIN personnel p ON p.id=a.personnel_id WHERE a.deleted_at IS NULL AND p.deleted_at IS NULL AND a.attendance_date >= $1 AND a.attendance_date <= $2';
-  if (req.user.role === 'responsable') { aArgs.push(req.user.id); attSql += ` AND p.responsible_user_id=${aArgs.length}`; }
-  else if(req.query.responsible_user_id){aArgs.push(Number(req.query.responsible_user_id));attSql+=` AND p.responsible_user_id=${aArgs.length}`;}
-  if(req.query.project){aArgs.push(String(req.query.project));attSql+=` AND p.project=${aArgs.length}`;}
+  if (req.user.role === 'responsable') { aArgs.push(req.user.id); attSql += ` AND p.responsible_user_id=$${aArgs.length}`; }
+  else if(req.query.responsible_user_id){aArgs.push(Number(req.query.responsible_user_id));attSql+=` AND p.responsible_user_id=$${aArgs.length}`;}
+  if(req.query.project){aArgs.push(String(req.query.project));attSql+=` AND p.project=$${aArgs.length}`;}
   const records = (await pool.query(attSql + ' ORDER BY a.attendance_date', aArgs)).rows.map(a => ({ ...a, personnel_id: Number(a.personnel_id), attendance_date: String(a.attendance_date).slice(0, 10), entry_time: a.entry_time ? String(a.entry_time).slice(0, 5) : null }));
   const perArgs=[dateFrom,dateTo];
   let periodSql=`SELECT sp.personnel_id,sp.status,sp.start_date,sp.end_date FROM personnel_status_periods sp WHERE sp.end_date >= $1 AND sp.start_date <= $2`;
-  if(req.user.role==='responsable'){perArgs.push(req.user.id);periodSql+=` AND EXISTS(SELECT 1 FROM personnel p WHERE p.id=sp.personnel_id AND p.responsible_user_id=${perArgs.length})`;}
-  else if(req.query.responsible_user_id){perArgs.push(Number(req.query.responsible_user_id));periodSql+=` AND EXISTS(SELECT 1 FROM personnel p WHERE p.id=sp.personnel_id AND p.responsible_user_id=${perArgs.length})`;}
-  if(req.query.project){perArgs.push(String(req.query.project));periodSql+=` AND EXISTS(SELECT 1 FROM personnel p WHERE p.id=sp.personnel_id AND p.project=${perArgs.length})`;}
+  if(req.user.role==='responsable'){perArgs.push(req.user.id);periodSql+=` AND EXISTS(SELECT 1 FROM personnel p WHERE p.id=sp.personnel_id AND p.responsible_user_id=$${perArgs.length})`;}
+  else if(req.query.responsible_user_id){perArgs.push(Number(req.query.responsible_user_id));periodSql+=` AND EXISTS(SELECT 1 FROM personnel p WHERE p.id=sp.personnel_id AND p.responsible_user_id=$${perArgs.length})`;}
+  if(req.query.project){perArgs.push(String(req.query.project));periodSql+=` AND EXISTS(SELECT 1 FROM personnel p WHERE p.id=sp.personnel_id AND p.project=$${perArgs.length})`;}
   const periods=(await pool.query(periodSql,perArgs)).rows.map(x=>({...x,personnel_id:Number(x.personnel_id),start_date:String(x.start_date).slice(0,10),end_date:String(x.end_date).slice(0,10)}));
   const input = JSON.stringify({ month, period, people, records, periods });
   const script = path.join(__dirname, 'scripts', 'export_excel.py');
