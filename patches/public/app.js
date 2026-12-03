@@ -319,6 +319,40 @@ async function renderPersonnel(root){
   $$('[data-person-layout]').forEach(b=>b.addEventListener('click',()=>{state.personnelLayout=b.dataset.personLayout;draw();}));
   draw();
 }
+async function openPersonnelDocumentsModal(person){
+  if(!person)return;
+  const modal=$('#modalRoot');
+  const docs=[
+    {type:'imss',label:'IMSS',hint:'Documento o constancia del IMSS'},
+    {type:'constancia_fiscal',label:'Constancia fiscal',hint:'Constancia de situación fiscal'},
+    {type:'ine_frente',label:'INE — frente',hint:'Parte frontal de la identificación'},
+    {type:'ine_reverso',label:'INE — reverso',hint:'Parte posterior de la identificación'}
+  ];
+  const draw=async()=>{
+    const status=await api(`/api/personnel/${person.id}/documents`);
+    modal.innerHTML=`<div class="modal-backdrop" id="personDocsBackdrop"><div class="modal modal-wide"><div class="modal-head"><div><h3>Documentos del trabajador</h3><p class="muted">${esc(person.name)} · ${esc(person.project||'Sin proyecto')}</p></div><button type="button" class="modal-close" id="closePersonDocs">×</button></div>
+      <div class="notice">Los documentos se guardan en almacenamiento privado. Solo los perfiles autorizados pueden consultarlos; no se muestran en el directorio de Personal.</div>
+      <div class="document-list">${docs.map(d=>`<div class="document-row"><div class="document-info"><b>${d.label}</b><small>${d.hint}</small></div><div class="document-actions">${status[d.type]?`<a class="btn small secondary" href="/api/personnel/${person.id}/documents/${d.type}" target="_blank" rel="noopener">Ver archivo ↗</a>`:'<span class="status retardo">Pendiente</span>'}<input type="file" id="personDocFile_${d.type}" accept="application/pdf,image/jpeg,image/png,image/webp" class="document-file"/><button type="button" class="btn small primary" data-upload-person-doc="${d.type}">${status[d.type]?'Reemplazar':'Subir'}</button></div></div>`).join('')}</div>
+      <div class="form-actions"><button type="button" class="btn secondary" id="closePersonDocsBottom">Cerrar</button></div>
+    </div></div>`;
+    const close=()=>{modal.innerHTML='';};
+    $('#closePersonDocs').addEventListener('click',close);
+    $('#closePersonDocsBottom').addEventListener('click',close);
+    $('#personDocsBackdrop').addEventListener('click',e=>{if(e.target.id==='personDocsBackdrop')close();});
+    $('[data-upload-person-doc]',modal).forEach(button=>button.addEventListener('click',async()=>{
+      const type=button.dataset.uploadPersonDoc,input=$('#personDocFile_'+type,modal),file=input?.files?.[0];
+      if(!file)return toast('Selecciona primero el documento que deseas subir.','error');
+      const form=new FormData();form.append('file',file);
+      button.disabled=true;button.textContent='Subiendo…';
+      try{
+        await api(`/api/personnel/${person.id}/documents/${type}`,{method:'POST',body:form});
+        toast('Documento guardado de forma privada.');
+        await draw();
+      }catch(error){toast(error.message,'error');button.disabled=false;button.textContent=status[type]?'Reemplazar':'Subir';}
+    }));
+  };
+  try{await draw();}catch(error){toast(error.message,'error');modal.innerHTML='';}
+}
 async function openPersonnelPeriodModal(person,root){
   if(!person)return;
   const modal=$('#modalRoot');
