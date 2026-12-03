@@ -163,8 +163,8 @@ async function renderDashboard(root,quiet=false){
   $('#pushNotificationsBtn')?.addEventListener('click',async(e)=>{const button=e.currentTarget;button.disabled=true;try{await togglePushNotifications();}catch(error){toast(error.message,'error');}finally{button.disabled=false;await refreshPushButton();}});
   refreshPushButton();
   $('#readAllNotifications')?.addEventListener('click',async()=>{try{await api('/api/notifications/read-all',{method:'POST'});await renderDashboard(root,true);}catch(e){toast(e.message,'error');}});
-  $('[data-read-notification]',root).forEach(b=>b.addEventListener('click',async()=>{try{await api(`/api/notifications/${b.dataset.readNotification}/read`,{method:'PATCH'});await renderDashboard(root,true);}catch(e){toast(e.message,'error');}}));
-  $('[data-resolve-notification]',root).forEach(b=>b.addEventListener('click',async()=>{if(!confirm('¿Marcar este aviso como atendido?'))return;try{await api(`/api/notifications/${b.dataset.resolveNotification}/resolve`,{method:'PATCH'});toast('Aviso marcado como atendido.');await renderDashboard(root,true);}catch(e){toast(e.message,'error');}}));
+  $$('[data-read-notification]',root).forEach(b=>b.addEventListener('click',async()=>{try{await api(`/api/notifications/${b.dataset.readNotification}/read`,{method:'PATCH'});await renderDashboard(root,true);}catch(e){toast(e.message,'error');}}));
+  $$('[data-resolve-notification]',root).forEach(b=>b.addEventListener('click',async()=>{if(!confirm('¿Marcar este aviso como atendido?'))return;try{await api(`/api/notifications/${b.dataset.resolveNotification}/resolve`,{method:'PATCH'});toast('Aviso marcado como atendido.');await renderDashboard(root,true);}catch(e){toast(e.message,'error');}}));
 }
 async function openActivePersonnelModal(){
   const modal=$('#modalRoot');
