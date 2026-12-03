@@ -25,6 +25,7 @@ const COOKIE_SECURE = String(process.env.COOKIE_SECURE || 'true') === 'true';
 let webPushPublicKey = '';
 let webPushReady = false;
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const resetBackupTokens = new Map();
 
 const missing = [];
 if (JWT_SECRET.length < 32) missing.push('JWT_SECRET (mínimo 32 caracteres)');
@@ -1215,7 +1216,7 @@ app.get('/api/attendance/overview', auth, only('admin','personal_admin','jefe','
     LEFT JOIN LATERAL (SELECT status,start_date,end_date FROM personnel_status_periods x WHERE x.personnel_id=p.id AND x.start_date<=$1::date AND x.end_date>=$1::date ORDER BY x.id DESC LIMIT 1) sp ON TRUE
     WHERE p.deleted_at IS NULL AND (p.active=TRUE OR (p.terminated_on IS NOT NULL AND p.terminated_on >= $1::date))`;
   if(req.user.role==='responsable'){args.push(req.user.id);sql+=` AND p.responsible_user_id=$${args.length}`;}
-  else if(req.query.responsible_user_id){const rid=Number(req.query.responsible_user_id);if(!Number.isInteger(rid)||rid<=0)return res.status(400).json({error:'Responsable inválido.'});args.push(rid);sql+=` AND p.responsible_user_id=$${args.length}`;}
+  else if(req.query.responsible_user_id){const rid=Number(req.query.responsible_user_id);if(!Number.isInteger(rid)||rid<=0)return res.status(400).json({error:'Responsable inválido.'});if(req.user.role==='jefe'){const permitted=(await pool.query("SELECT id FROM users WHERE id=$1 AND role='responsable' AND active=TRUE AND deleted_at IS NULL",[rid])).rows[0];if(!permitted)return res.status(403).json({error:'El filtro debe corresponder a un responsable activo.'});}args.push(rid);sql+=` AND p.responsible_user_id=${args.length}`;}
   if(project){sql+=' AND p.project=$2';}
   sql+=' ORDER BY p.project,p.name';
   const r=await pool.query(sql,args);
@@ -1601,7 +1602,7 @@ app.post('/api/expenses',auth,only('admin','jefe','responsable','checador'),uplo
       const spent=Number((await client.query('SELECT COALESCE(SUM(amount),0) AS n FROM expenses WHERE checker_user_id=$1 AND deleted_at IS NULL',[req.user.id])).rows[0].n);
       const available=received-spent;
       if(amount>available+0.009)throw Object.assign(new Error('Fondos insuficientes. Tienes $'+Math.max(0,available).toFixed(2)+' disponibles.'),{status:409});
-    }else if(movementType==='EGRESO'){
+    }else if(movementType==='EGRESO'&&!isChief){
       const available=await responsibleAvailableBalance(client,responsibleId);
       if(amount>available+0.009)throw Object.assign(new Error('El saldo disponible del responsable es de $'+Math.max(0,available).toFixed(2)+'. No puedes gastar dinero ya entregado a checadores.'),{status:409});
     }
@@ -1717,7 +1718,7 @@ app.get('/api/receipts/:id', auth, asyncRoute(async (req, res) => {
 }));
 app.get('/api/files/:name', auth, asyncRoute(async (req, res) => {
   const name = path.basename(req.params.name);
-  if (!['admin', 'personal_admin', 'responsable'].includes(req.user.role)) return res.status(403).end();
+  if (!['admin', 'personal_admin', 'jefe', 'responsable'].includes(req.user.role)) return res.status(403).end();
   const p = (await pool.query('SELECT id,responsible_user_id,photo_path FROM personnel WHERE photo_path=$1 AND deleted_at IS NULL', [name])).rows[0];
   if (!p) return res.status(404).json({ error: 'Archivo no encontrado.' });
   if (req.user.role === 'responsable' && Number(p.responsible_user_id) !== Number(req.user.id)) return res.status(403).end();
@@ -1999,7 +2000,9 @@ app.get('/api/admin/reset/backup',auth,only('admin'),asyncRoute(async(req,res)=>
     expenses:"SELECT * FROM expenses ORDER BY id",
     checker_fund_transfers:"SELECT * FROM checker_fund_transfers ORDER BY id",
     notifications:"SELECT * FROM notifications ORDER BY id",
-    audit_log:"SELECT * FROM audit_log ORDER BY id"
+    audit_log:"SELECT * FROM audit_log ORDER BY id",
+    push_subscriptions:"SELECT * FROM push_subscriptions ORDER BY id",
+    push_settings:"SELECT id,public_key,private_key_encrypted,subject,created_at FROM push_settings ORDER BY id"
   };
   const tables={};
   for(const [name,sql] of Object.entries(queries))tables[name]=(await pool.query(sql)).rows;
@@ -2031,6 +2034,9 @@ app.get('/api/admin/reset/backup',auth,only('admin'),asyncRoute(async(req,res)=>
   };
   const body=JSON.stringify(backup);
   const filename='PERSONAL_COBANO_RESPALDO_'+mexicoTodayISO()+'.json';
+  const backupToken=crypto.randomBytes(32).toString('hex');
+  resetBackupTokens.set(Number(req.user.id),{token:backupToken,expiresAt:Date.now()+15*60*1000});
+  res.setHeader('X-Cobano-Backup-Token',backupToken);
   res.setHeader('Content-Type','application/json; charset=utf-8');
   res.setHeader('Content-Disposition','attachment; filename="'+filename+'"');
   res.setHeader('Cache-Control','private, no-store, max-age=0');
@@ -2040,9 +2046,11 @@ app.get('/api/admin/reset/backup',auth,only('admin'),asyncRoute(async(req,res)=>
 app.post('/api/admin/reset',auth,only('admin'),asyncRoute(async(req,res)=>{
   if(String(req.body?.confirmation||'')!=='REINICIAR PERSONAL CÓBANO')
     return res.status(400).json({error:'Escribe exactamente REINICIAR PERSONAL CÓBANO para confirmar.'});
-  if(req.body?.backup_confirmed!==true)
-    return res.status(400).json({error:'Primero descarga y guarda el respaldo completo.'});
   const adminId=Number(req.user.id);
+  const backupGrant=resetBackupTokens.get(adminId);
+  const suppliedToken=String(req.body?.backup_token||'');
+  if(!backupGrant||backupGrant.expiresAt<Date.now()||suppliedToken.length!==backupGrant.token.length||!crypto.timingSafeEqual(Buffer.from(suppliedToken),Buffer.from(backupGrant.token)))
+    return res.status(400).json({error:'Descarga nuevamente el respaldo desde esta sesión antes de reiniciar.'});
   const paths=(await pool.query(`
     SELECT photo_path AS path FROM personnel WHERE photo_path IS NOT NULL
     UNION SELECT imss_document_path FROM personnel WHERE imss_document_path IS NOT NULL
@@ -2070,6 +2078,7 @@ app.post('/api/admin/reset',auth,only('admin'),asyncRoute(async(req,res)=>{
     counts.users=removed.rowCount;
     await client.query("UPDATE users SET role='admin',active=TRUE,deleted_at=NULL,checker_owner_id=NULL,can_view_all_expenses=TRUE,can_download_receipts=TRUE,can_approve_expenses=TRUE,can_register_expenses=FALSE WHERE id=$1",[adminId]);
     await client.query('COMMIT');
+    resetBackupTokens.delete(adminId);
   }catch(e){
     await client.query('ROLLBACK').catch(()=>{});
     if(e.status)return res.status(e.status).json({error:e.message});
