@@ -359,8 +359,8 @@ async function renderPersonnel(root){
   const pillFor=p=>{const code=statusFor(p);const labels={ACTIVO:'Activo',VACACIONES:'Vacaciones',DESCANSO:'Descanso',INCAPACIDAD:'Incapacidad',BAJA:'Baja del proyecto',INACTIVO:'Inactivo'};const cls={ACTIVO:'asistencia',VACACIONES:'vacaciones',DESCANSO:'descanso',INCAPACIDAD:'incapacidad',BAJA:'baja',INACTIVO:'falta'};return `<span class="status ${cls[code]||'pendiente'}">${labels[code]||code}</span>`;};
   const actionHtml=p=>`${p.active?`<button class="btn small secondary" data-transfer-person="${p.id}">Cambio de proyecto</button><button class="btn small secondary" data-person-period="${p.id}">Programar descanso / vacaciones</button><button class="btn small danger" data-terminate-person="${p.id}">Dar de baja</button>`:`<button class="btn small secondary" data-edit-termination="${p.id}">Corregir baja</button><button class="btn small teal" data-reactivate-person="${p.id}">Reactivar</button>`}<button class="btn small secondary" data-face="${p.id}" ${!p.active?'disabled':''}>Registrar rostro</button><button class="btn small danger" data-delete-person="${p.id}">Eliminar</button><button class="btn small secondary" data-documents-person="${p.id}">Documentos</button>${p.has_face?`<button class="icon-action" data-delete-face="${p.id}" title="Eliminar plantilla facial">⌫</button>`:''}`;
   const bindActions=()=>{
-    $('[data-documents-person]').forEach(b=>b.addEventListener('click',()=>openPersonnelDocumentsModal(people.find(x=>x.id===Number(b.dataset.documentsPerson)))));
-    $('[data-person-period]').forEach(b=>b.addEventListener('click',()=>openPersonnelPeriodModal(people.find(x=>x.id===Number(b.dataset.personPeriod)),root)));
+    $$('[data-documents-person]').forEach(b=>b.addEventListener('click',()=>openPersonnelDocumentsModal(people.find(x=>x.id===Number(b.dataset.documentsPerson)))));
+    $$('[data-person-period]').forEach(b=>b.addEventListener('click',()=>openPersonnelPeriodModal(people.find(x=>x.id===Number(b.dataset.personPeriod)),root)));
     $$('[data-face]').forEach(b=>b.addEventListener('click',()=>openCamera('enroll',Number(b.dataset.face))));
     $$('[data-delete-face]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('¿Eliminar la plantilla facial de este trabajador?'))return;try{await api(`/api/personnel/${b.dataset.deleteFace}/face`,{method:'DELETE'});toast('Plantilla facial eliminada.');renderPersonnel(root);}catch(e){toast(e.message,'error');}}));
     $$('[data-transfer-person]').forEach(b=>b.addEventListener('click',()=>openTransferModal(people.find(x=>x.id===Number(b.dataset.transferPerson)),root)));
@@ -402,7 +402,7 @@ async function openPersonnelDocumentsModal(person){
     $('#closePersonDocs').addEventListener('click',close);
     $('#closePersonDocsBottom').addEventListener('click',close);
     $('#personDocsBackdrop').addEventListener('click',e=>{if(e.target.id==='personDocsBackdrop')close();});
-    $('[data-upload-person-doc]',modal).forEach(button=>button.addEventListener('click',async()=>{
+    $$('[data-upload-person-doc]',modal).forEach(button=>button.addEventListener('click',async()=>{
       const type=button.dataset.uploadPersonDoc,input=$('#personDocFile_'+type,modal),file=input?.files?.[0];
       if(!file)return toast('Selecciona primero el documento que deseas subir.','error');
       const form=new FormData();form.append('file',file);
