@@ -217,7 +217,7 @@ async function renderDashboard(root,quiet=false){
   <div class="grid stats-grid">${peopleCard}${statCard('Asistencias de hoy',d.attendanceToday,'Asistencia y retardo registrados','✓')}${statCard('Tu perfil',ROLE_LABEL[role],'Nivel de acceso actual','◉')}</div>
   ${expenseSummary}
   ${negativePanel}
-  <div class="grid two-col"><div class="panel"><div class="panel-head"><div><h3>Accesos rápidos</h3><p>Continúa con las tareas principales</p></div></div><div class="grid three-col"><button class="btn secondary" data-go="personnel">＋ Registrar personal</button><button class="btn secondary" data-go="checker">◎ Checar asistencia</button>${role==='checador'?(canSeeCheckerFunds?'<button class="btn secondary" data-go="expenses">＄ Mis fondos</button>':''):'<button class="btn secondary" data-go="expenses">＄ Registrar movimiento</button>'}</div></div>
+  <div class="grid two-col"><div class="panel"><div class="panel-head"><div><h3>Accesos rápidos</h3><p>Continúa con las tareas principales</p></div></div><div class="grid three-col"><button class="btn secondary" data-go="personnel">＋ Registrar personal</button>${role==='jefe'?'<button class="btn secondary" data-go="attendance">▤ Ver asistencia</button>':'<button class="btn secondary" data-go="checker">◎ Checar asistencia</button>'}${role==='checador'?(canSeeCheckerFunds?'<button class="btn secondary" data-go="expenses">＄ Mis fondos</button>':''):'<button class="btn secondary" data-go="expenses">＄ Registrar movimiento</button>'}</div></div>
   <div class="panel"><div class="panel-head"><div><h3>Sincronización</h3><p>Información almacenada en la base de datos central</p></div><span class="status asistencia">● Activa</span></div><div class="inline-stats"><div><b>30 s</b>Actualización automática de vistas</div><div><b>Servidor</b>Datos centralizados</div></div></div></div>
   ${announcementPanel}
   ${notificationPanel}
@@ -239,7 +239,7 @@ async function openAdminResetModal(){
   if(state.user?.role!=='admin')return toast('Solo el Administrador general puede reiniciar el sistema.','error');
   const modal=$('#modalRoot');
   modal.innerHTML='<div class="modal-backdrop" id="systemResetBackdrop"><div class="modal modal-wide" role="dialog" aria-modal="true"><div class="modal-head"><div><h3>Reinicio total de PERSONAL CÓBANO</h3><p class="muted">Acción exclusiva del Administrador general</p></div><button type="button" class="modal-close" id="closeSystemReset">×</button></div><div class="notice warning"><b>Esta acción es destructiva.</b> Se eliminarán trabajadores, asistencias, gastos, proyectos, cuentas secundarias, checadores, notificaciones e historial. Tu cuenta actual de Administrador general se conservará.</div><div class="panel" style="margin-top:14px"><div class="panel-head"><div><h3>1. Descargar respaldo completo</h3><p>Incluye tablas de datos y archivos privados: fotografías, IMSS, constancias fiscales, INE y comprobantes.</p></div></div><button type="button" class="btn primary" id="downloadSystemBackup">↓ Descargar respaldo antes de reiniciar</button><div id="backupStatus" class="field-hint" style="margin-top:8px">El reinicio permanecerá bloqueado hasta que descargues el respaldo.</div></div><form id="systemResetForm" class="form-grid" style="margin-top:14px"><label class="span-2">2. Escribe exactamente esta frase para confirmar:<b>REINICIAR PERSONAL CÓBANO</b><input id="systemResetPhrase" autocomplete="off" placeholder="Escribe la frase de confirmación" disabled required/></label><div class="span-2 form-actions"><button type="button" class="btn secondary" id="cancelSystemReset">Cancelar</button><button type="submit" class="btn danger" id="confirmSystemReset" disabled>Reiniciar definitivamente</button></div></form></div></div>';
-  let backupDownloaded=false;
+  let backupDownloaded=false,backupToken='';
   const phrase='REINICIAR PERSONAL CÓBANO';
   const close=()=>{modal.innerHTML='';};
   $('#closeSystemReset').addEventListener('click',close);
@@ -254,6 +254,8 @@ async function openAdminResetModal(){
     try{
       const response=await fetch('/api/admin/reset/backup',{credentials:'same-origin'});
       if(!response.ok){let message='No fue posible generar el respaldo.';try{const data=await response.json();message=data.error||message;}catch{}throw new Error(message);}
+      backupToken=String(response.headers.get('X-Cobano-Backup-Token')||'');
+      if(!/^[a-f0-9]{64}$/.test(backupToken))throw new Error('El servidor no confirmó el respaldo de esta sesión. No se habilitó el reinicio.');
       const blob=await response.blob();
       if(!blob.size)throw new Error('El respaldo está vacío. El reinicio fue cancelado.');
       const url=URL.createObjectURL(blob),a=document.createElement('a');
@@ -274,7 +276,7 @@ async function openAdminResetModal(){
     if(!confirm('Última confirmación: ¿quieres eliminar los datos operativos y las cuentas secundarias? Tu cuenta de Administrador general se conservará.'))return;
     confirmButton.disabled=true;confirmButton.textContent='Reiniciando…';
     try{
-      const result=await api('/api/admin/reset',{method:'POST',body:JSON.stringify({confirmation:phrase,backup_confirmed:true})});
+      const result=await api('/api/admin/reset',{method:'POST',body:JSON.stringify({confirmation:phrase,backup_token:backupToken})});
       close();
       state.personnel=[];state.attendance=[];state.expenses=[];state.users=[];state.charts.forEach(chart=>chart.destroy());state.charts=[];
       toast('Reinicio completado. Se conservó tu cuenta de Administrador general.');
@@ -680,7 +682,7 @@ async function renderExpenses(root, preferredResponsibleId=''){
     responsibleUsers=users.filter(u=>u.role==='responsable'&&u.active);
   }else if(isChief){
     financeFilters=await api('/api/finance/filters');
-    responsibleUsers=(financeFilters.responsibles||[]).filter(u=>u.role==='responsable');
+    responsibleUsers=(financeFilters.responsibles||[]).filter(u=>['responsable','jefe'].includes(u.role));
     initialExpenseProjects=financeFilters.projects||[];
   }else if(state.user.role==='responsable'){
     initialExpenseProjects=(await api('/api/projects')).projects.map(x=>x.project);
@@ -705,7 +707,7 @@ async function renderExpenses(root, preferredResponsibleId=''){
       <div class="expense-summary-row"><div><span>INGRESOS DE LA SEMANA</span><b class="income-text" id="expenseWeekIncome">${money(0)}</b></div><div><span>GASTOS DE LA SEMANA</span><b class="egress-text" id="expenseWeekEgress">${money(0)}</b></div><div><span>SALDO DE LA SEMANA</span><b id="expenseWeekNet">${money(0)}</b></div></div>
     </div>
     <div class="expense-filters panel">
-      <div class="toolbar expense-toolbar">${canViewAll?`<label class="field-label">Responsable<select id="expenseResponsible" class="filter-select"><option value="">Todos los responsables</option>${responsibleUsers.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></label>`:''}${isChief?`<label class="field-label">Proyecto<select id="expenseProjectFilter" class="filter-select"><option value="">Todos los proyectos</option>${initialExpenseProjects.map(p=>`<option value="${esc(p)}">${esc(p)}</option>`).join('')}</select></label>`:''}<span class="expense-filter-caption">Vista de movimientos: ${weekLabel}</span><button class="btn secondary small" id="printExpenses">Imprimir semana</button></div>
+      <div class="toolbar expense-toolbar">${canViewAll?`<label class="field-label">Responsable<select id="expenseResponsible" class="filter-select"><option value="">Todos los responsables y jefes</option>${responsibleUsers.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></label>`:''}${isChief?`<label class="field-label">Proyecto<select id="expenseProjectFilter" class="filter-select"><option value="">Todos los proyectos</option>${initialExpenseProjects.map(p=>`<option value="${esc(p)}">${esc(p)}</option>`).join('')}</select></label>`:''}<span class="expense-filter-caption">Vista de movimientos: ${weekLabel}</span><button class="btn secondary small" id="printExpenses">Imprimir semana</button></div>
       <div class="expense-filter-tabs" role="group" aria-label="Filtrar movimientos"><button class="active" data-expense-type="TODOS">Todos</button><button data-expense-type="INGRESO">Ingresos</button><button data-expense-type="EGRESO">Gastos</button></div>
     </div>
     ${canCreate?`<div class="panel expense-form-panel"><div class="panel-head"><div><h3>Registrar movimiento</h3><p>Captura cada ingreso recibido o gasto realizado durante la semana.</p></div></div>
@@ -726,7 +728,7 @@ async function renderExpenses(root, preferredResponsibleId=''){
     </div>`:''}
     <div class="grid two-col expense-charts-grid"><div class="panel"><div class="panel-head"><div><h3>Ingresos vs. gastos</h3><p>Movimientos del periodo sábado a viernes</p></div></div><div class="chart-wrap"><canvas id="cashFlowChart"></canvas></div></div><div class="panel"><div class="panel-head"><div><h3>Distribución de gastos</h3><p>Gastos por categoría de esta semana</p></div></div><div class="chart-wrap"><canvas id="expenseCategoryChart"></canvas></div></div></div>
     ${canViewAll?`<div class="panel"><div class="panel-head"><div><h3>Reporte por responsable</h3><p>Comparativo semanal de dinero recibido, gastos y saldo acumulado.</p></div></div><div class="chart-wrap"><canvas id="responsibleExpenseChart"></canvas></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Responsable</th><th>Ingresos semana</th><th>Gastos semana</th><th>Saldo acumulado</th></tr></thead><tbody id="responsibleExpenseRows"></tbody></table></div></div>`:`<div class="panel"><div class="panel-head"><div><h3>Mi resumen</h3><p>Solo aparecen tus propios movimientos y saldo.</p></div></div><div class="inline-stats" id="myExpenseSummary"></div></div>`}
-    <div class="panel"><div class="panel-head"><div><h3>Movimientos de la semana</h3><p>${canViewAll?'Vista general de responsables autorizados.':'Solo tus ingresos y gastos.'}</p></div><input id="expenseSearch" class="search-input" placeholder="Buscar movimiento…"/></div><div class="table-wrap"><table class="data-table"><thead><tr>${canViewAll?'<th>Responsable</th>':''}<th>Fecha</th><th>Tipo de movimiento</th><th>Proyecto</th><th>Categoría</th><th>Descripción</th><th>Importe</th><th>Comprobante</th>${(isAdmin||state.user.role==='responsable')?'<th>Acción</th>':''}</tr></thead><tbody id="expenseRows"></tbody></table></div></div>`;
+    <div class="panel"><div class="panel-head"><div><h3>Movimientos de la semana</h3><p>${canViewAll?'Vista general de responsables autorizados.':'Solo tus ingresos y gastos.'}</p></div><input id="expenseSearch" class="search-input" placeholder="Buscar movimiento…"/></div><div class="table-wrap"><table class="data-table"><thead><tr>${canViewAll?'<th>Responsable / Jefe</th>':''}<th>Fecha</th><th>Tipo de movimiento</th><th>Proyecto</th><th>Categoría</th><th>Descripción</th><th>Importe</th><th>Comprobante</th>${(isAdmin||state.user.role==='responsable')?'<th>Acción</th>':''}</tr></thead><tbody id="expenseRows"></tbody></table></div></div>`;
 
   const expenseResponsibleSelect=$('#expenseResponsible');
   if(expenseResponsibleSelect && preservedResponsible && [...expenseResponsibleSelect.options].some(o=>o.value===preservedResponsible))expenseResponsibleSelect.value=preservedResponsible;
