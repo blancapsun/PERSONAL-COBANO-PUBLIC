@@ -238,8 +238,9 @@ async function renderPersonnel(root){
   let initialProjects=[];
   if(state.user.role==='responsable')initialProjects=(await api('/api/projects')).projects.map(x=>x.project);
   let responsibleOptions='';
-  if(state.user.role==='admin'){
-    const users=state.users.length?state.users:await api('/api/users');state.users=users;
+  if(['admin','jefe'].includes(state.user.role)){
+    const users=state.user.role==='admin'?(state.users.length?state.users:await api('/api/users')):(await api('/api/finance/filters')).responsibles;
+    if(state.user.role==='admin')state.users=users;
     responsibleOptions=users.filter(u=>u.role==='responsable'&&u.active&&!u.deleted_at).map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('');
   }
   const addButton=`<button type="button" class="btn primary" id="togglePersonForm">＋ Agregar registro personal</button>`;
@@ -247,8 +248,8 @@ async function renderPersonnel(root){
   <div class="panel hidden" id="personFormPanel"><div class="panel-head"><div><h3>Nuevo registro de personal</h3><p>Completa los datos básicos y registra el rostro posteriormente.</p></div><button type="button" class="btn secondary small" id="closePersonForm">Cerrar</button></div>
   <form id="personForm" class="form-grid">
     <label>Nombre completo<input name="name" required placeholder="Nombre y apellidos" /></label>
-    ${state.user.role==='admin'?`<label class="span-2">Responsable<select name="responsible_user_id" id="personOwner" required><option value="">Selecciona responsable primero</option>${responsibleOptions}</select></label>`:''}
-    <label>Proyecto<select id="personProject" name="project" required><option value="">${state.user.role==='admin'?'Selecciona responsable primero':'Selecciona proyecto asignado'}</option>${[...new Set(initialProjects)].sort().map(x=>`<option value="${esc(x)}" ${initialProjects.length===1?'selected':''}>${esc(x)}</option>`).join('')}</select><small class="field-hint">Los proyectos se asignan desde Usuarios y permisos.</small></label>
+    ${['admin','jefe'].includes(state.user.role)?`<label class="span-2">Responsable<select name="responsible_user_id" id="personOwner" required><option value="">Selecciona responsable primero</option>${responsibleOptions}</select></label>`:''}
+    <label>Proyecto<select id="personProject" name="project" required><option value="">${['admin','jefe'].includes(state.user.role)?'Selecciona responsable primero':'Selecciona proyecto asignado'}</option>${[...new Set(initialProjects)].sort().map(x=>`<option value="${esc(x)}" ${initialProjects.length===1?'selected':''}>${esc(x)}</option>`).join('')}</select><small class="field-hint">Los proyectos se asignan desde Usuarios y permisos.</small></label>
     <label>Puesto o actividad<input name="position" placeholder="Ej. Ayudante, operador" /></label>
     <label>Teléfono<input name="phone" placeholder="Teléfono (opcional)" /></label>
     <label>CURP<input name="curp" maxlength="18" placeholder="CURP (opcional)" /></label>
@@ -268,8 +269,9 @@ async function renderPersonnel(root){
   const personProject=$('#personProject');
   const refreshPersonProjects=async ownerId=>{
     try{
-      const url=state.user.role==='admin'?`/api/projects?responsible_id=${encodeURIComponent(ownerId||'')}`:'/api/projects';
-      if(state.user.role==='admin'&&!ownerId){personProject.innerHTML='<option value="">Selecciona responsable primero</option>';return;}
+      const canChooseOwner=['admin','jefe'].includes(state.user.role);
+      const url=canChooseOwner?`/api/projects?responsible_id=${encodeURIComponent(ownerId||'')}`:'/api/projects';
+      if(canChooseOwner&&!ownerId){personProject.innerHTML='<option value="">Selecciona responsable primero</option>';return;}
       const data=await api(url),names=[...new Set((data.projects||[]).map(x=>x.project).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
       personProject.innerHTML='<option value="">'+(names.length?'Selecciona proyecto':'Sin proyectos asignados')+'</option>'+names.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('');
       if(names.length===1)personProject.value=names[0];
@@ -292,9 +294,10 @@ async function renderPersonnel(root){
   });
   const statusFor=p=>p.terminated_on?'BAJA':(p.current_status||(!p.active?'INACTIVO':'ACTIVO'));
   const pillFor=p=>{const code=statusFor(p);const labels={ACTIVO:'Activo',VACACIONES:'Vacaciones',DESCANSO:'Descanso',INCAPACIDAD:'Incapacidad',BAJA:'Baja del proyecto',INACTIVO:'Inactivo'};const cls={ACTIVO:'asistencia',VACACIONES:'vacaciones',DESCANSO:'descanso',INCAPACIDAD:'incapacidad',BAJA:'baja',INACTIVO:'falta'};return `<span class="status ${cls[code]||'pendiente'}">${labels[code]||code}</span>`;};
-  const actionHtml=p=>`${p.active?`<button class="btn small secondary" data-transfer-person="${p.id}">Cambio de proyecto</button><button class="btn small secondary" data-person-period="${p.id}">Programar descanso / vacaciones</button><button class="btn small danger" data-terminate-person="${p.id}">Dar de baja</button>`:`<button class="btn small secondary" data-edit-termination="${p.id}">Corregir baja</button><button class="btn small teal" data-reactivate-person="${p.id}">Reactivar</button>`}<button class="btn small secondary" data-face="${p.id}" ${!p.active?'disabled':''}>Registrar rostro</button><button class="btn small danger" data-delete-person="${p.id}">Eliminar</button>${p.has_face?`<button class="icon-action" data-delete-face="${p.id}" title="Eliminar plantilla facial">⌫</button>`:''}`;
+  const actionHtml=p=>`${p.active?`<button class="btn small secondary" data-transfer-person="${p.id}">Cambio de proyecto</button><button class="btn small secondary" data-person-period="${p.id}">Programar descanso / vacaciones</button><button class="btn small danger" data-terminate-person="${p.id}">Dar de baja</button>`:`<button class="btn small secondary" data-edit-termination="${p.id}">Corregir baja</button><button class="btn small teal" data-reactivate-person="${p.id}">Reactivar</button>`}<button class="btn small secondary" data-face="${p.id}" ${!p.active?'disabled':''}>Registrar rostro</button><button class="btn small danger" data-delete-person="${p.id}">Eliminar</button><button class="btn small secondary" data-documents-person="${p.id}">Documentos</button>${p.has_face?`<button class="icon-action" data-delete-face="${p.id}" title="Eliminar plantilla facial">⌫</button>`:''}`;
   const bindActions=()=>{
-    $$('[data-person-period]').forEach(b=>b.addEventListener('click',()=>openPersonnelPeriodModal(people.find(x=>x.id===Number(b.dataset.personPeriod)),root)));
+    $('[data-documents-person]').forEach(b=>b.addEventListener('click',()=>openPersonnelDocumentsModal(people.find(x=>x.id===Number(b.dataset.documentsPerson)))));
+    $('[data-person-period]').forEach(b=>b.addEventListener('click',()=>openPersonnelPeriodModal(people.find(x=>x.id===Number(b.dataset.personPeriod)),root)));
     $$('[data-face]').forEach(b=>b.addEventListener('click',()=>openCamera('enroll',Number(b.dataset.face))));
     $$('[data-delete-face]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('¿Eliminar la plantilla facial de este trabajador?'))return;try{await api(`/api/personnel/${b.dataset.deleteFace}/face`,{method:'DELETE'});toast('Plantilla facial eliminada.');renderPersonnel(root);}catch(e){toast(e.message,'error');}}));
     $$('[data-transfer-person]').forEach(b=>b.addEventListener('click',()=>openTransferModal(people.find(x=>x.id===Number(b.dataset.transferPerson)),root)));
