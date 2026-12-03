@@ -1326,39 +1326,54 @@ app.get('/api/expenses', auth, asyncRoute(async (req, res) => {
   });
   res.json(rows);
 }));
-app.post('/api/expenses', auth, only('admin', 'responsable'), upload.single('receipt'), asyncRoute(async (req, res) => {
-  const b = req.body;
-  const amount = Number(b.amount);
-  const movementType = String(b.movement_type || 'EGRESO').toUpperCase();
-  if (!['INGRESO','EGRESO'].includes(movementType)) return res.status(400).json({ error: 'Selecciona si el movimiento es ingreso o egreso.' });
-  if (!b.expense_date || !b.category || !b.description || !Number.isFinite(amount) || amount <= 0) {
-    return res.status(400).json({ error: 'Completa fecha, categoría, descripción e importe mayor que cero.' });
+app.post('/api/expenses',auth,only('admin','responsable','checador'),upload.single('receipt'),asyncRoute(async(req,res)=>{
+  const b=req.body||{},isChecker=req.user.role==='checador';
+  if(isChecker&&!req.user.can_register_expenses)return res.status(403).json({error:'El administrador no ha autorizado los gastos.'});
+  const amount=Number(b.amount),movementType=isChecker?'EGRESO':String(b.movement_type||'EGRESO').toUpperCase();
+  if(!['INGRESO','EGRESO'].includes(movementType))return res.status(400).json({error:'Tipo de movimiento inválido.'});
+  if(!b.expense_date||!b.category||!b.description||!Number.isFinite(amount)||amount<=0)return res.status(400).json({error:'Completa fecha, categoría, descripción e importe mayor que cero.'});
+  let responsibleId=Number(req.user.id);
+  if(isChecker){responsibleId=Number(req.user.checker_owner_id||0);if(!responsibleId)return res.status(403).json({error:'Esta cuenta no tiene un responsable asignado.'});}
+  else if(req.user.role==='admin'&&b.responsible_user_id){
+    responsibleId=Number(b.responsible_user_id);const target=(await pool.query('SELECT id,role,active FROM users WHERE id=$1',[responsibleId])).rows[0];
+    if(!target||!target.active||target.role!=='responsable')return res.status(400).json({error:'Selecciona un responsable activo.'});
   }
-  let responsibleId = Number(req.user.id);
-  if (req.user.role === 'admin' && b.responsible_user_id) {
-    responsibleId = Number(b.responsible_user_id);
-    const target = (await pool.query('SELECT id,role,active FROM users WHERE id=$1', [responsibleId])).rows[0];
-    if (!target || !target.active || target.role !== 'responsable') return res.status(400).json({ error: 'Selecciona un responsable activo.' });
+  const project=String(b.project||'').trim();if(!project)return res.status(400).json({error:'Selecciona un proyecto asignado a tu cuenta.'});
+  if(isChecker){
+    const ok=(await pool.query('SELECT 1 FROM user_project_assignments WHERE user_id=$1 AND responsible_user_id=$2 AND project_name=$3',[req.user.id,responsibleId,project])).rows[0];
+    if(!ok)return res.status(400).json({error:'El proyecto no está autorizado para este checador.'});
+  }else{
+    const ok=(await pool.query('SELECT 1 FROM responsible_projects WHERE responsible_user_id=$1 AND project_name=$2 AND active=TRUE',[responsibleId,project])).rows[0];
+    if(!ok)return res.status(400).json({error:'Ese proyecto no está asignado al responsable seleccionado.'});
   }
-  const project=String(b.project||'').trim();
-  if(!project)return res.status(400).json({error:'Selecciona un proyecto asignado a tu cuenta.'});
-  const projectAllowed=(await pool.query('SELECT 1 FROM responsible_projects WHERE responsible_user_id=$1 AND project_name=$2 AND active=TRUE',[responsibleId,project])).rows[0];
-  if(!projectAllowed)return res.status(400).json({error:'Ese proyecto no está asignado al responsable seleccionado. Agrégalo desde Usuarios y permisos.'});
-  let receiptKey = null;
-  try {
-    if (req.file) receiptKey = await uploadObject(req.file, `${movementType.toLowerCase()}-${responsibleId}`);
-    const r = await pool.query(
-      `INSERT INTO expenses(responsible_user_id,project,expense_date,category,description,amount,payment_method,notes,receipt_path,movement_type)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-      [responsibleId, project, b.expense_date, b.category, b.description, amount, b.payment_method || '', b.notes || '', receiptKey, movementType]
-    );
-    await audit(req.user.id, movementType === 'INGRESO' ? 'REGISTRAR_INGRESO' : 'REGISTRAR_EGRESO', 'expenses', r.rows[0].id, `responsable=${responsibleId}; monto=${amount}`);
+  const client=await pool.connect();let receiptKey=null;
+  try{
+    await client.query('BEGIN');await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[responsibleId]);
+    if(isChecker){
+      const received=Number((await client.query('SELECT COALESCE(SUM(amount),0) AS n FROM checker_fund_transfers WHERE checker_user_id=$1',[req.user.id])).rows[0].n);
+      const spent=Number((await client.query('SELECT COALESCE(SUM(amount),0) AS n FROM expenses WHERE checker_user_id=$1 AND deleted_at IS NULL',[req.user.id])).rows[0].n);
+      const available=received-spent;
+      if(amount>available+0.009)throw Object.assign(new Error('Fondos insuficientes. Tienes $'+Math.max(0,available).toFixed(2)+' disponibles.'),{status:409});
+    }else if(movementType==='EGRESO'){
+      const available=await responsibleAvailableBalance(client,responsibleId);
+      if(amount>available+0.009)throw Object.assign(new Error('El saldo disponible del responsable es de $'+Math.max(0,available).toFixed(2)+'. No puedes gastar dinero ya entregado a checadores.'),{status:409});
+    }
+    if(req.file)receiptKey=await uploadObject(req.file,isChecker?'checker-'+req.user.id:movementType.toLowerCase()+'-'+responsibleId);
+    const row=(await client.query("INSERT INTO expenses(responsible_user_id,project,expense_date,category,description,amount,payment_method,notes,receipt_path,movement_type,created_by_user_id,checker_user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id",[responsibleId,project,b.expense_date,b.category,String(b.description).trim(),amount,b.payment_method||'',b.notes||'',receiptKey,movementType,req.user.id,isChecker?req.user.id:null])).rows[0];
+    await client.query('COMMIT');
+    await audit(req.user.id,isChecker?'GASTO_REGISTRADO_POR_CHECADOR':(movementType==='INGRESO'?'REGISTRAR_INGRESO':'REGISTRAR_EGRESO'),'expenses',row.id,'responsable='+responsibleId+'; checador='+(isChecker?req.user.id:'no')+'; monto='+amount);
     await syncNegativeBalanceNotifications(responsibleId);
-    res.status(201).json({ ok: true, id: Number(r.rows[0].id), movement_type: movementType });
-  } catch (e) {
-    if (receiptKey) await deleteObject(receiptKey);
+    if(isChecker){
+      try{await notifyAdmins('GASTO_CHECADOR','Gasto registrado por checador',req.user.name+' registró un gasto de $'+amount.toFixed(2)+' en '+project+'. El movimiento aparece en Finanzas de su responsable.','expenses',Number(row.id),'checker-expense:'+row.id);}
+      catch(err){console.error('No se pudo notificar el gasto de checador:',err.message);}
+    }
+    res.status(201).json({ok:true,id:Number(row.id),movement_type:movementType,checker_user_id:isChecker?Number(req.user.id):null});
+  }catch(e){
+    await client.query('ROLLBACK').catch(()=>{});
+    if(receiptKey)await deleteObject(receiptKey);
+    if(e.status)return res.status(e.status).json({error:e.message});
     throw e;
-  }
+  }finally{client.release();}
 }));
 app.delete('/api/expenses/:id', auth, only('admin','responsable'), asyncRoute(async(req,res)=>{
   const id=Number(req.params.id),reason=String(req.body?.reason||'').trim();
@@ -1436,7 +1451,7 @@ app.get('/api/expenses/export.xlsx', auth, asyncRoute(async (req, res) => {
 app.get('/api/receipts/:id', auth, asyncRoute(async (req, res) => {
   const expense = (await pool.query('SELECT * FROM expenses WHERE id=$1 AND deleted_at IS NULL', [Number(req.params.id)])).rows[0];
   if (!expense || !expense.receipt_path) return res.status(404).json({ error: 'Comprobante no encontrado.' });
-  const allowed = isAdmin(req.user) || (!!canDownloadReceipts(req.user) && canViewAllExpenses(req.user)) || Number(expense.responsible_user_id) === Number(req.user.id);
+  const allowed = isAdmin(req.user) || (req.user.role==='checador' && req.user.can_register_expenses && Number(expense.checker_user_id)===Number(req.user.id)) || ((!!canDownloadReceipts(req.user) && canViewAllExpenses(req.user)) || Number(expense.responsible_user_id) === Number(req.user.id));
   if (!allowed) return res.status(403).json({ error: 'No tienes permiso para descargar este comprobante.' });
   const file = await getObject(expense.receipt_path);
   if (!file) return res.status(404).json({ error: 'El archivo ya no está disponible.' });
