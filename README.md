@@ -2,7 +2,15 @@
 
 Aplicación web instalable para administrar personal, asistencia, proyectos y finanzas de CÓBANO.
 
-## Versión 2.1.0 — Notificaciones push para administradores
+## Versión 2.2.0 — Gastos y fondos compartidos con checadores
+
+- En **Usuarios y permisos**, solo el Administrador general puede habilitar o deshabilitar por cuenta de checador la opción **Registrar gastos**. Desactivada, la cuenta solo puede utilizar el checador de asistencia.
+- El responsable puede entregar dinero a un checador autorizado desde **Finanzas → Dinero compartido con checadores**. Cada entrega registra importe, fecha, proyecto y concepto, y genera un aviso dentro de PERSONAL CÓBANO para el checador.
+- El checador autorizado puede registrar únicamente egresos de sus proyectos asignados y hasta el saldo recibido. Puede adjuntar ticket o comprobante.
+- Los gastos quedan asociados al responsable, al proyecto y al usuario checador que los registró. El responsable puede consultar los movimientos y comprobantes de sus checadores, identificados por nombre.
+- Las entregas reducen el disponible del responsable una sola vez. Los gastos del checador reducen su propio saldo restante y aparecen como comprobación en el estado de cuenta del responsable, sin volver a descontarse del saldo general.
+- Las alertas administrativas incluyen **Marcar atendida** y guardan quién realizó la acción.
+- La migración es no destructiva; no requiere borrar ni recrear la base de datos de Supabase.
 
 Esta versión permite enviar a **Eliminados** registros de Personal, Asistencia y Finanzas.
 
