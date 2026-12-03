@@ -420,12 +420,16 @@ async function renderChecker(root){
 }
 async function renderAttendance(root){
   await getPersonnel();
+  const isChief=state.user.role==='jefe';
+  const attendanceFilters=isChief?await api('/api/finance/filters'):null;
+  const responsibleOptions=isChief?(attendanceFilters.responsibles||[]).filter(x=>x.role==='responsable').map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join(''):'';
   const today=mexicoDate(),month=today.slice(0,7);
   const people=state.personnel.filter(p=>p.active||p.terminated_on);
   const projects=[...new Set(people.map(p=>String(p.project||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
   const editable=Object.entries(STATUS).filter(([k])=>ATTENDANCE_INPUT_STATUSES.includes(k));
   const canDelete=['admin','personal_admin','responsable'].includes(state.user.role);
   root.innerHTML=`${pageHead('Asistencia','Vista del día y concentrado quincenal o mensual con simbología. Los descansos, vacaciones e incapacidades se programan desde Personal.')}
+    ${isChief?`<div class="panel"><div class="toolbar"><label class="field-label">Responsable<select id="attendanceResponsibleFilter" class="filter-select"><option value="">Todos los responsables</option>${responsibleOptions}</select></label><span class="field-hint">El filtro se aplica a la asistencia diaria, concentrado y exportación.</span></div></div>`:''}
     <div class="panel"><div class="panel-head"><div><h3>Asistencia del día</h3><p>Solo se muestran los registros y pendientes de la fecha seleccionada.</p></div><label class="field-label">Fecha<input type="date" id="dailyDate" class="filter-select" value="${today}" max="${today}"/></label></div>
       <div class="toolbar"><label class="field-label">Proyecto<select id="dailyProject" class="filter-select"><option value="">Todos mis proyectos</option>${projects.map(p=>`<option value="${esc(p)}">${esc(p)}</option>`).join('')}</select></label><div class="inline-stats" id="dailyStats"></div></div>
       <div class="table-wrap"><table class="data-table"><thead><tr><th>Trabajador</th><th>Proyecto</th><th>Responsable</th><th>Hora</th><th>Estatus</th><th>Acción</th></tr></thead><tbody id="dailyAttendanceRows"></tbody></table></div>
@@ -469,7 +473,8 @@ async function renderAttendance(root){
   };
   async function loadDaily(){
     const date=$('#dailyDate').value||today,project=$('#dailyProject').value;
-    dailyRows=await api(`/api/attendance/overview?date=${encodeURIComponent(date)}${project?`&project=${encodeURIComponent(project)}`:''}`);
+    const responsibleId=$('#attendanceResponsibleFilter')?.value||'';
+    dailyRows=await api(`/api/attendance/overview?date=${encodeURIComponent(date)}${project?`&project=${encodeURIComponent(project)}`:''}${responsibleId?`&responsible_user_id=${encodeURIComponent(responsibleId)}`:''}`);
     const counts={ASISTENCIA:0,RETARDO:0,FALTA:0,PENDIENTE:0,DESCANSO:0,VACACIONES:0,INCAPACIDAD:0,BAJA:0,OTRO_PROYECTO:0};dailyRows.forEach(x=>counts[x.status_code]=(counts[x.status_code]||0)+1);
     $('#dailyStats').innerHTML=`<span><b>${counts.ASISTENCIA+counts.RETARDO}</b> Asistencias</span><span><b>${counts.FALTA}</b> Faltas</span><span><b>${counts.PENDIENTE}</b> Pendientes</span><span><b>${counts.DESCANSO+counts.VACACIONES+counts.INCAPACIDAD}</b> Ausencias programadas</span>`;
     $('#dailyAttendanceRows').innerHTML=dailyRows.length?dailyRows.map(x=>{const person=people.find(p=>Number(p.id)===Number(x.id));const action=x.attendance_id?`<button class="btn small secondary" data-daily-edit="${x.attendance_id}">Corregir</button>${canDelete?`<button class="btn small danger" data-daily-delete="${x.attendance_id}">Eliminar</button>`:''}`:(['PENDIENTE','FALTA'].includes(x.status_code)&&person?`<button class="btn small primary" data-daily-add="${x.id}">Registrar</button>`:'—');return `<tr><td><b>${esc(x.name)}</b></td><td>${esc(x.project||'—')}</td><td>${esc(x.responsible_name||'—')}</td><td>${esc(x.entry_time||'—')}</td><td>${statusPill(x.status_code)}</td><td>${action}</td></tr>`;}).join(''):'<tr><td colspan="6"><div class="empty-state">No hay personas en la fecha seleccionada.</div></td></tr>';
@@ -479,11 +484,12 @@ async function renderAttendance(root){
   }
   async function loadMatrix(){
     const range=monthBounds();matrixStart=range.from;matrixEnd=range.to;
-    const selectedProject=$('#matrixProject').value,search=$('#matrixSearch').value.trim().toLowerCase();
-    const results=await Promise.all([api(`/api/attendance?from=${matrixStart}&to=${matrixEnd}`),api(`/api/personnel/status-periods?from=${matrixStart}&to=${matrixEnd}`)]);
+    const selectedProject=$('#matrixProject').value,search=$('#matrixSearch').value.trim().toLowerCase(),selectedResponsible=$('#attendanceResponsibleFilter')?.value||'';
+    const responsibleId=$('#attendanceResponsibleFilter')?.value||'';
+    const results=await Promise.all([api(`/api/attendance?from=${matrixStart}&to=${matrixEnd}${responsibleId?`&responsible_user_id=${encodeURIComponent(responsibleId)}`:''}`),api(`/api/personnel/status-periods?from=${matrixStart}&to=${matrixEnd}`)]);
     matrixRecords=results[0];state.attendance=matrixRecords;matrixPeriods=results[1];
     matrixDays=[];for(let d=matrixStart;d<=matrixEnd;d=plusDays(d,1))matrixDays.push(d);
-    matrixPeople=people.filter(p=>{const hired=!p.hired_on||String(p.hired_on).slice(0,10)<=matrixEnd;const terminated=!p.terminated_on||String(p.terminated_on).slice(0,10)>=matrixStart;const inScope=!!p.active||!!p.terminated_on;const projectOk=!selectedProject||p.project===selectedProject;const searchOk=!search||`${p.name} ${p.project||''} ${p.responsible_name||''}`.toLowerCase().includes(search);return hired&&terminated&&inScope&&projectOk&&searchOk;});
+    matrixPeople=people.filter(p=>{const hired=!p.hired_on||String(p.hired_on).slice(0,10)<=matrixEnd;const terminated=!p.terminated_on||String(p.terminated_on).slice(0,10)>=matrixStart;const inScope=!!p.active||!!p.terminated_on;const projectOk=!selectedProject||p.project===selectedProject;const searchOk=!search||`${p.name} ${p.project||''} ${p.responsible_name||''}`.toLowerCase().includes(search);const responsibleOk=!selectedResponsible||String(p.responsible_user_id)===selectedResponsible;return hired&&terminated&&inScope&&projectOk&&searchOk&&responsibleOk;});
     const recordMap=new Map(matrixRecords.map(x=>[`${x.personnel_id}:${x.attendance_date}`,x]));
     let worked=0,missing=0,off=0;
     const daysHeader=matrixDays.map(d=>`<th><span>${fmtDay(d)}</span><small>${['D','L','M','M','J','V','S'][new Date(`${d}T12:00:00Z`).getUTCDay()]}</small></th>`).join('');
@@ -496,6 +502,7 @@ async function renderAttendance(root){
     $$('[data-matrix-person]').forEach(b=>b.addEventListener('click',()=>{const person=people.find(p=>Number(p.id)===Number(b.dataset.matrixPerson));const date=b.dataset.matrixDate;const record=recordMap.get(`${person.id}:${date}`)||null;if(person)openAttendanceEditor(person,date,record);}));
   }
   const refreshAll=async()=>{await loadDaily();await loadMatrix();};
+  $('#attendanceResponsibleFilter')?.addEventListener('change',refreshAll);
   $('#dailyDate').addEventListener('change',loadDaily);$('#dailyProject').addEventListener('change',loadDaily);
   ['attendanceMonth','attendanceRange','matrixProject'].forEach(id=>$('#'+id).addEventListener('change',loadMatrix));let matrixSearchTimer=null;$('#matrixSearch').addEventListener('input',()=>{clearTimeout(matrixSearchTimer);matrixSearchTimer=setTimeout(loadMatrix,300);});
   $('#printAttendance').addEventListener('click',()=>window.print());
