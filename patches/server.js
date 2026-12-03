@@ -1137,7 +1137,7 @@ app.get('/api/checker/roster', auth, only('admin','personal_admin','responsable'
   res.json({date,project,people:rows.map(x=>({id:Number(x.id),name:x.name,position:x.position,project:x.project,responsible_user_id:Number(x.responsible_user_id),status_code:x.status_code,checked_in:['ASISTENCIA','RETARDO'].includes(x.attendance_status),entry_time:x.attendance_time?String(x.attendance_time).slice(0,5):null,can_checkin:!!x.active&&!x.terminated_on&&!x.period_status&&!x.attendance_id}))});
 }));
 
-app.get('/api/attendance/overview', auth, only('admin','personal_admin','responsable'), asyncRoute(async(req,res)=>{
+app.get('/api/attendance/overview', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   const date=String(req.query.date||mexicoTodayISO());
   if(!validISODate(date))return res.status(400).json({error:'Fecha inválida.'});
   const project=String(req.query.project||'').trim();
@@ -1155,7 +1155,9 @@ app.get('/api/attendance/overview', auth, only('admin','personal_admin','respons
     LEFT JOIN attendance a ON a.personnel_id=p.id AND a.attendance_date=$1::date AND a.deleted_at IS NULL
     LEFT JOIN LATERAL (SELECT status,start_date,end_date FROM personnel_status_periods x WHERE x.personnel_id=p.id AND x.start_date<=$1::date AND x.end_date>=$1::date ORDER BY x.id DESC LIMIT 1) sp ON TRUE
     WHERE p.deleted_at IS NULL AND (p.active=TRUE OR (p.terminated_on IS NOT NULL AND p.terminated_on >= $1::date))`;
-  if(req.user.role==='responsable'){args.push(req.user.id);sql+=` AND p.responsible_user_id=$${args.length}`;}
+  if(req.user.role==='responsable'){args.push(req.user.id);sql+=` AND p.responsible_user_id=${args.length}`;}
+  else if(req.query.responsible_user_id){const rid=Number(req.query.responsible_user_id);if(!Number.isInteger(rid)||rid<=0)return res.status(400).json({error:'Responsable inválido.'});args.push(rid);sql+=` AND p.responsible_user_id=${args.length}`;}
+  if(project){args.push(project);sql+=` AND p.project=${args.length}`;}
   sql+=' ORDER BY p.project,p.name';
   const r=await pool.query(sql,args);
   res.json(r.rows.map(x=>({...x,id:Number(x.id),responsible_user_id:Number(x.responsible_user_id),attendance_id:x.attendance_id?Number(x.attendance_id):null,
@@ -1164,18 +1166,27 @@ app.get('/api/attendance/overview', auth, only('admin','personal_admin','respons
 }));
 
 // Attendance: no exit time and no GPS fields exist.
-async function attendanceRows(user, from, to) {
+async function attendanceRows(user, from, to, filters={}) {
   let sql = `SELECT a.id,a.personnel_id,p.name AS personnel_name,a.attendance_date,a.entry_time,a.status,a.project,a.note,a.responsible_user_id,u.name AS responsible_name FROM attendance a JOIN personnel p ON p.id=a.personnel_id JOIN users u ON u.id=a.responsible_user_id WHERE a.deleted_at IS NULL AND p.deleted_at IS NULL`;
   const args = [];
-  if (user.role === 'responsable') { args.push(user.id); sql += ` AND p.responsible_user_id=$${args.length}`; }
-  if (from) { args.push(from); sql += ` AND a.attendance_date >= $${args.length}`; }
-  if (to) { args.push(to); sql += ` AND a.attendance_date <= $${args.length}`; }
+  if (user.role === 'responsable') { args.push(user.id); sql += ` AND p.responsible_user_id=${args.length}`; }
+  else if(filters.responsible_user_id){
+    const rid=Number(filters.responsible_user_id);if(!Number.isInteger(rid)||rid<=0)throw new Error('Responsable inválido.');
+    if(user.role==='jefe'){
+      const allowed=(await pool.query("SELECT 1 FROM users WHERE id=$1 AND role='responsable' AND active=TRUE AND deleted_at IS NULL",[rid])).rows[0];
+      if(!allowed)throw Object.assign(new Error('Responsable inválido.'),{status:403});
+    }
+    args.push(rid);sql+=` AND p.responsible_user_id=${args.length}`;
+  }
+  if(filters.project){args.push(String(filters.project));sql+=` AND a.project=${args.length}`;}
+  if (from) { args.push(from); sql += ` AND a.attendance_date >= ${args.length}`; }
+  if (to) { args.push(to); sql += ` AND a.attendance_date <= ${args.length}`; }
   sql += ' ORDER BY a.attendance_date DESC,a.entry_time DESC,p.name';
   const r = await pool.query(sql, args);
   return r.rows.map(x => ({ ...x, id: Number(x.id), personnel_id: Number(x.personnel_id), responsible_user_id: Number(x.responsible_user_id), attendance_date: String(x.attendance_date).slice(0, 10), entry_time: x.entry_time ? String(x.entry_time).slice(0, 5) : null }));
 }
-app.get('/api/attendance', auth, only('admin', 'personal_admin', 'responsable'), asyncRoute(async (req, res) => {
-  res.json(await attendanceRows(req.user, req.query.from, req.query.to));
+app.get('/api/attendance', auth, only('admin', 'personal_admin', 'jefe', 'responsable'), asyncRoute(async (req, res) => {
+  res.json(await attendanceRows(req.user, req.query.from, req.query.to,{responsible_user_id:req.query.responsible_user_id,project:req.query.project}));
 }));
 app.post('/api/attendance', auth, only('admin', 'personal_admin', 'responsable','checador'), asyncRoute(async (req, res) => {
   const b = req.body, pid = Number(b.personnel_id);
