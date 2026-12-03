@@ -229,16 +229,16 @@ async function notifyAdmins(type, title, message, entity = null, entityId = null
   const admins = (await pool.query("SELECT id,role FROM users WHERE role IN ('admin','personal_admin','jefe') AND active=TRUE AND deleted_at IS NULL")).rows;
   for (const admin of admins) {
     const suffix = dedupeBase ? `${dedupeBase}:admin:${admin.id}` : null;
-    let visibleTitle=title,visibleMessage=message;
-    // Jefe receives the operational alert but not the checador's name, role, or account identifier.
-    if(admin.role==='jefe'&&type==='GASTO_CHECADOR'){
-      visibleTitle='Nuevo gasto registrado';
-      visibleMessage='Se registró un gasto de ' + (String(message).match(/\$[0-9,.]+/)?.[0]||'un importe no especificado') + ' en un proyecto. El movimiento está disponible en Finanzas bajo el responsable correspondiente.';
-    }else if(admin.role==='jefe'&&type==='FONDO_ENTREGADO_CHECADOR'){
-      visibleTitle='Nueva asignación de fondos';
-      visibleMessage='Se registró una asignación de fondos para un proyecto. Consulta el movimiento en Finanzas del responsable correspondiente.';
+    let visibleType=type,visibleTitle=title,visibleMessage=message,visibleEntity=entity,visibleEntityId=entityId;
+    // Jefe receives financial alerts without a checker role, identity, identifier, or checker-related entity name.
+    if(admin.role==='jefe'&&['GASTO_CHECADOR','FONDO_ENTREGADO_CHECADOR'].includes(type)){
+      visibleType='MOVIMIENTO_FINANCIERO';
+      visibleTitle='Movimiento financiero actualizado';
+      visibleMessage='Se registró un movimiento financiero en las cuentas de un responsable. Consulta su detalle en Finanzas.';
+      visibleEntity='expenses';
+      visibleEntityId=null;
     }
-    await createNotification(Number(admin.id), type, visibleTitle, visibleMessage, entity, entityId, suffix);
+    await createNotification(Number(admin.id), visibleType, visibleTitle, visibleMessage, visibleEntity, visibleEntityId, suffix);
   }
 }
 async function syncNegativeBalanceNotifications(responsibleId = null) {
@@ -1621,7 +1621,7 @@ app.post('/api/expenses',auth,only('admin','jefe','responsable','checador'),uplo
       if(amount>available+0.009)throw Object.assign(new Error('El saldo disponible del responsable es de $'+Math.max(0,available).toFixed(2)+'. No puedes gastar dinero ya entregado a checadores.'),{status:409});
     }
     if(req.file)receiptKey=await uploadObject(req.file,isChecker?'gasto-compartido':movementType.toLowerCase()+'-'+responsibleId);
-    const row=(await client.query("INSERT INTO expenses(responsible_user_id,project,expense_date,category,description,amount,payment_method,notes,receipt_path,movement_type,created_by_user_id,checker_user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id",[responsibleId,project,b.expense_date,b.category,String(b.description).trim(),amount,b.payment_method||'',b.notes||'',receiptKey,movementType,req.user.id,isChecker?req.user.id:null])).rows[0];
+    const row=(await client.query("INSERT INTO expenses(responsible_user_id,project,expense_date,category,description,amount,payment_method,notes,receipt_path,movement_type,created_by_user_id,checker_user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id",[responsibleId,project||null,b.expense_date,b.category,String(b.description).trim(),amount,b.payment_method||'',b.notes||'',receiptKey,movementType,req.user.id,isChecker?req.user.id:null])).rows[0];
     await client.query('COMMIT');
     await audit(req.user.id,isChecker?'GASTO_REGISTRADO_POR_CHECADOR':(movementType==='INGRESO'?'REGISTRAR_INGRESO':'REGISTRAR_EGRESO'),'expenses',row.id,'responsable='+responsibleId+'; checador='+(isChecker?req.user.id:'no')+'; monto='+amount);
     await syncNegativeBalanceNotifications(responsibleId);
