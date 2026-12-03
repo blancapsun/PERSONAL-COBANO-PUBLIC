@@ -1,8 +1,8 @@
-const CACHE_NAME = 'personal-cobano-shell-v2.3.2';
+const CACHE_NAME = 'personal-cobano-shell-v2.4.0';
 const APP_SHELL = [
   '/',
-  '/styles.css?v=2.3.2',
-  '/app.js?v=2.3.2',
+  '/styles.css?v=2.4.0',
+  '/app.js?v=2.4.0',
   '/manifest.json',
   '/logo-cobano.png',
   '/icon-192.png',
