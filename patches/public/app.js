@@ -235,6 +235,55 @@ async function renderDashboard(root,quiet=false){
   $$('[data-read-notification]',root).forEach(b=>b.addEventListener('click',async()=>{try{await api(`/api/notifications/${b.dataset.readNotification}/read`,{method:'PATCH'});await renderDashboard(root,true);}catch(e){toast(e.message,'error');}}));
   $$('[data-resolve-notification]',root).forEach(b=>b.addEventListener('click',async()=>{if(!confirm('¿Marcar este aviso como atendido?'))return;try{await api(`/api/notifications/${b.dataset.resolveNotification}/resolve`,{method:'PATCH'});toast('Aviso marcado como atendido.');await renderDashboard(root,true);}catch(e){toast(e.message,'error');}}));
 }
+async function openAdminResetModal(){
+  if(state.user?.role!=='admin')return toast('Solo el Administrador general puede reiniciar el sistema.','error');
+  const modal=$('#modalRoot');
+  modal.innerHTML='<div class="modal-backdrop" id="systemResetBackdrop"><div class="modal modal-wide" role="dialog" aria-modal="true"><div class="modal-head"><div><h3>Reinicio total de PERSONAL CÓBANO</h3><p class="muted">Acción exclusiva del Administrador general</p></div><button type="button" class="modal-close" id="closeSystemReset">×</button></div><div class="notice warning"><b>Esta acción es destructiva.</b> Se eliminarán trabajadores, asistencias, gastos, proyectos, cuentas secundarias, checadores, notificaciones e historial. Tu cuenta actual de Administrador general se conservará.</div><div class="panel" style="margin-top:14px"><div class="panel-head"><div><h3>1. Descargar respaldo completo</h3><p>Incluye tablas de datos y archivos privados: fotografías, IMSS, constancias fiscales, INE y comprobantes.</p></div></div><button type="button" class="btn primary" id="downloadSystemBackup">↓ Descargar respaldo antes de reiniciar</button><div id="backupStatus" class="field-hint" style="margin-top:8px">El reinicio permanecerá bloqueado hasta que descargues el respaldo.</div></div><form id="systemResetForm" class="form-grid" style="margin-top:14px"><label class="span-2">2. Escribe exactamente esta frase para confirmar:<b>REINICIAR PERSONAL CÓBANO</b><input id="systemResetPhrase" autocomplete="off" placeholder="Escribe la frase de confirmación" disabled required/></label><div class="span-2 form-actions"><button type="button" class="btn secondary" id="cancelSystemReset">Cancelar</button><button type="submit" class="btn danger" id="confirmSystemReset" disabled>Reiniciar definitivamente</button></div></form></div></div>';
+  let backupDownloaded=false;
+  const phrase='REINICIAR PERSONAL CÓBANO';
+  const close=()=>{modal.innerHTML='';};
+  $('#closeSystemReset').addEventListener('click',close);
+  $('#cancelSystemReset').addEventListener('click',close);
+  $('#systemResetBackdrop').addEventListener('click',e=>{if(e.target.id==='systemResetBackdrop')close();});
+  const phraseInput=$('#systemResetPhrase'),confirmButton=$('#confirmSystemReset');
+  const refreshConfirm=()=>{confirmButton.disabled=!(backupDownloaded&&phraseInput.value===phrase);};
+  phraseInput.addEventListener('input',refreshConfirm);
+  $('#downloadSystemBackup').addEventListener('click',async e=>{
+    const button=e.currentTarget,old=button.textContent;
+    button.disabled=true;button.textContent='Generando respaldo…';
+    try{
+      const response=await fetch('/api/admin/reset/backup',{credentials:'same-origin'});
+      if(!response.ok){let message='No fue posible generar el respaldo.';try{const data=await response.json();message=data.error||message;}catch{}throw new Error(message);}
+      const blob=await response.blob();
+      if(!blob.size)throw new Error('El respaldo está vacío. El reinicio fue cancelado.');
+      const url=URL.createObjectURL(blob),a=document.createElement('a');
+      a.href=url;a.download='PERSONAL_COBANO_RESPALDO_'+mexicoDate()+'.json';
+      document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+      backupDownloaded=true;phraseInput.disabled=false;
+      $('#backupStatus').textContent='Respaldo descargado. Guárdalo en un lugar seguro antes de continuar.';
+      $('#backupStatus').className='status asistencia';
+      toast('Respaldo descargado. Ya puedes confirmar el reinicio.');
+      refreshConfirm();
+    }catch(error){toast(error.message,'error');}
+    finally{button.disabled=false;button.textContent=old;}
+  });
+  $('#systemResetForm').addEventListener('submit',async e=>{
+    e.preventDefault();
+    if(!backupDownloaded)return toast('Primero descarga el respaldo completo.','error');
+    if(phraseInput.value!==phrase)return toast('La frase de confirmación no coincide.','error');
+    if(!confirm('Última confirmación: ¿quieres eliminar los datos operativos y las cuentas secundarias? Tu cuenta de Administrador general se conservará.'))return;
+    confirmButton.disabled=true;confirmButton.textContent='Reiniciando…';
+    try{
+      const result=await api('/api/admin/reset',{method:'POST',body:JSON.stringify({confirmation:phrase,backup_confirmed:true})});
+      close();
+      state.personnel=[];state.attendance=[];state.expenses=[];state.users=[];state.charts.forEach(chart=>chart.destroy());state.charts=[];
+      toast('Reinicio completado. Se conservó tu cuenta de Administrador general.');
+      await api('/api/auth/me').then(x=>{state.user=x.user;});
+      navigate('dashboard',{history:false,force:true});
+      if(result.storage_cleanup_errors)toast('Los datos se reiniciaron, pero algunos archivos privados requieren revisión de almacenamiento. Conserva el respaldo.','error');
+    }catch(error){toast(error.message,'error');confirmButton.disabled=false;confirmButton.textContent='Reiniciar definitivamente';}
+  });
+}
 async function openActivePersonnelModal(){
   const modal=$('#modalRoot');
   modal.innerHTML=`<div class="modal-backdrop"><div class="modal modal-wide"><div class="modal-head"><div><h3>Personal activo trabajando</h3><p class="muted">Consulta general y filtra la plantilla por proyecto.</p></div><button class="modal-close" id="closeActivePersonnel">×</button></div><div class="toolbar"><label class="field-label">Proyecto<select id="activeProjectFilter" class="filter-select"><option value="">Todos los proyectos</option></select></label><span class="chip" id="activePeopleCount">Cargando…</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Trabajador</th><th>Puesto</th><th>Proyecto</th><th>Responsable</th></tr></thead><tbody id="activePeopleRows"></tbody></table></div></div></div>`;
