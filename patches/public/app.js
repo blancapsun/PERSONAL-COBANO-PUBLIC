@@ -1,6 +1,6 @@
 const $ = (s, root=document) => root.querySelector(s);
 const $$ = (s, root=document) => [...root.querySelectorAll(s)];
-const state = { user:null, view:'dashboard', viewStack:[], personnel:[], attendance:[], expenses:[], users:[], charts:[], cameraStream:null, cameraMode:null, cameraPersonnelId:null, cameraProject:null, cameraCloseTimer:null, syncTimer:null, expenseFilterResponsibleId:'', expenseMovementType:'TODOS', expenseSearchText:'', personnelLayout:'list' };
+const state = { user:null, view:'dashboard', viewStack:[], personnel:[], attendance:[], expenses:[], users:[], charts:[], cameraStream:null, cameraMode:null, cameraPersonnelId:null, cameraProject:null, cameraCloseTimer:null, syncTimer:null, expenseFilterResponsibleId:'', expenseMovementType:'TODOS', expenseSearchText:'', personnelLayout:'list', renderingView:false, queuedViewRender:false };
 const STATUS = {
   ASISTENCIA:{symbol:'✓',label:'Asistencia',cls:'asistencia'}, FALTA:{symbol:'✕',label:'Falta',cls:'falta'}, RETARDO:{symbol:'R',label:'Retardo',cls:'retardo'},
   PERMISO:{symbol:'P',label:'Permiso',cls:'permiso'}, INCAPACIDAD:{symbol:'I',label:'Incapacidad',cls:'incapacidad'}, DESCANSO:{symbol:'D',label:'Descanso',cls:'descanso'}, VACACIONES:{symbol:'V',label:'Vacaciones',cls:'vacaciones'},
@@ -57,9 +57,50 @@ function renderNav(){
   $('#mainNav').innerHTML=NAV.filter(n=>n.roles.includes(state.user.role)).map(n=>`<button class="nav-btn ${state.view===n.id?'active':''}" data-view="${n.id}"><span class="nav-icon">${n.icon}</span>${n.label}</button>`).join('');
   $$('.nav-btn').forEach(b=>b.addEventListener('click',()=>{navigate(b.dataset.view);$('#appView').classList.remove('mobile-menu-open');}));
 }
-function navigate(view,options={}){const allowed=NAV.some(n=>n.id===view&&n.roles.includes(state.user?.role));if(!allowed)view='dashboard';if(view===state.view&&options.history!==false&&options.force!==true)return;state.view=view;if(options.history!==false){state.viewStack.push(view);history.pushState({cobano:true,view},'',`/?view=${encodeURIComponent(view)}`);}renderNav();const item=NAV.find(n=>n.id===view);$('#pageTitle').textContent=item?.label||'PERSONAL CÓBANO';renderView().catch(e=>{const root=$('#content');if(root)root.innerHTML=`<div class="panel"><div class="empty-state"><strong>No se pudo cargar este módulo.</strong>${esc(e.message||'Error de conexión')}<div style="margin-top:12px"><button class="btn primary" id="retryView">Reintentar</button></div></div></div>`;$('#retryView')?.addEventListener('click',()=>renderView().catch(err=>toast(err.message,'error')));toast(e.message,'error');});}
+function navigate(view,options={}){
+  const allowed=NAV.some(n=>n.id===view&&n.roles.includes(state.user?.role));
+  if(!allowed)view='dashboard';
+  if(view===state.view&&options.history!==false&&options.force!==true)return;
+  state.view=view;
+  if(options.history!==false){
+    state.viewStack.push(view);
+    history.pushState({cobano:true,view},'',`/?view=${encodeURIComponent(view)}`);
+  }
+  renderNav();
+  const item=NAV.find(n=>n.id===view);
+  $('#pageTitle').textContent=item?.label||'PERSONAL CÓBANO';
+  renderActiveView();
+}
+
+// Evita que dos módulos escriban al mismo tiempo sobre el contenedor #content.
+// Si el usuario cambia de módulo durante una carga, solo se renderiza la última selección.
+function renderActiveView(){
+  if(state.renderingView){
+    state.queuedViewRender=true;
+    return;
+  }
+  state.renderingView=true;
+  const requestedView=state.view;
+  renderView().catch(error=>{
+    // No mostrar errores tardíos de una pantalla que el usuario ya abandonó.
+    if(requestedView!==state.view)return;
+    const root=$('#content');
+    if(root)root.innerHTML=`<div class="panel"><div class="empty-state"><strong>No se pudo cargar este módulo.</strong>${esc(error.message||'Error de conexión')}<div style="margin-top:12px"><button class="btn primary" id="retryView">Reintentar</button></div></div></div>`;
+    $('#retryView')?.addEventListener('click',()=>renderActiveView());
+    toast(error.message,'error');
+  }).finally(()=>{
+    state.renderingView=false;
+    if(state.queuedViewRender){
+      state.queuedViewRender=false;
+      if(state.user)renderActiveView();
+    }
+  });
+}
+
 async function renderView(){
-  const root=$('#content');root.innerHTML='<div class="empty-state">Cargando información…</div>';
+  const root=$('#content');
+  if(!root)return;
+  root.innerHTML='<div class="empty-state">Cargando información…</div>';
   if(state.view==='dashboard') return renderDashboard(root);
   if(state.view==='personnel') return renderPersonnel(root);
   if(state.view==='checker') return renderChecker(root);
@@ -69,18 +110,30 @@ async function renderView(){
   if(state.view==='users') return renderUsers(root);
   if(state.view==='trash') return renderTrash(root);
 }
+
 async function refreshCurrent(){
-  if(!state.user)return;
+  if(!state.user||state.renderingView)return;
   // Do not replace a view while someone is editing a form: that would erase unsaved input.
   const root=$('#content');
-  const activeForm=root?.querySelector('form');
+  if(!root)return;
+  const activeForm=root.querySelector('form');
   if(activeForm && (activeForm.dataset.dirty==='true' || activeForm.contains(document.activeElement))) return;
-  if(state.view==='dashboard') await renderDashboard(root,true);
-  else if(state.view==='personnel') await renderPersonnel(root,true);
-  else if(state.view==='attendance') await renderAttendance(root,true);
-  else if(state.view==='expenses') await renderExpenses(root,state.expenseFilterResponsibleId);
-  else if(state.view==='reports') await renderReports(root,true);
-  else if(state.view==='trash') await renderTrash(root,true);
+  state.renderingView=true;
+  try{
+    const view=state.view;
+    if(view==='dashboard') await renderDashboard(root,true);
+    else if(view==='personnel') await renderPersonnel(root,true);
+    else if(view==='attendance') await renderAttendance(root,true);
+    else if(view==='expenses') await renderExpenses(root,state.expenseFilterResponsibleId);
+    else if(view==='reports') await renderReports(root,true);
+    else if(view==='trash') await renderTrash(root,true);
+  }finally{
+    state.renderingView=false;
+    if(state.queuedViewRender){
+      state.queuedViewRender=false;
+      if(state.user)renderActiveView();
+    }
+  }
 }
 function pageHead(title,desc,actions=''){return `<div class="page-head"><div><h2>${title}</h2><p>${desc}</p></div><div class="head-actions">${actions}</div></div>`;}
 function statCard(label,value,note,icon){return `<div class="stat-card"><span class="stat-icon">${icon}</span><div class="stat-label">${label}</div><div class="stat-value">${value}</div><div class="stat-note">${note||''}</div></div>`;}
