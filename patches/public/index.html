@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#17365d" />
+  <title>PERSONAL CÓBANO</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/styles.css?v=2.1.0" />
+  <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script defer src="/app.js?v=2.1.0"></script>
+</head>
+<body>
+  <div id="loginView" class="login-shell">
+    <div class="login-card">
+      <img class="login-logo" src="/logo-cobano.png" alt="Cóbano Forestal y Ambiental" />
+      <div class="eyebrow">PLATAFORMA DE ADMINISTRACIÓN</div>
+      <h1>PERSONAL <span>CÓBANO</span></h1>
+      <p class="muted">Control de personal, asistencia y gastos.</p>
+      <form id="loginForm" class="stack">
+        <label>Correo electrónico<input id="loginEmail" type="email" autocomplete="username" required placeholder="usuario@empresa.com" /></label>
+        <label>Contraseña<input id="loginPassword" type="password" autocomplete="current-password" required placeholder="Tu contraseña" /></label>
+        <button class="btn primary full" type="submit">Iniciar sesión <span>→</span></button>
+      </form>
+      <div id="loginError" class="form-error" aria-live="polite"></div>
+      <div class="login-foot">Acceso exclusivo para usuarios autorizados</div><button id="installLoginBtn" class="btn secondary full" type="button">↓ Instalar PERSONAL CÓBANO</button>
+    </div>
+  </div>
+
+  <div id="appView" class="app-shell hidden">
+    <aside class="sidebar" id="sidebar">
+      <div class="side-brand"><img class="sidebar-logo" src="/icon-192.png" alt=""/><div><b>PERSONAL</b><strong>CÓBANO</strong><small>Forestal y Ambiental</small></div></div>
+      <div class="side-caption">MENÚ PRINCIPAL</div>
+      <nav id="mainNav" class="main-nav"></nav>
+      <div class="sidebar-bottom">
+        <div class="user-mini"><div class="avatar" id="userAvatar">C</div><div class="user-mini-text"><b id="userNameSide">Usuario</b><span id="userRoleSide">Rol</span></div></div>
+        <button id="logoutBtn" class="logout-btn">↪ Cerrar sesión</button>
+      </div>
+    </aside>
+    <main class="main-area">
+      <header class="topbar">
+        <div class="mobile-header-controls"><button id="mobileBackBtn" class="icon-btn mobile-only" aria-label="Regresar">‹</button><button id="mobileMenu" class="icon-btn mobile-only" aria-label="Abrir menú">☰</button></div>
+        <div><div class="top-eyebrow">GESTIÓN INTERNA</div><div class="top-title" id="pageTitle">Panel general</div></div>
+        <div class="top-right"><button id="installAppBtn" class="btn secondary small" type="button">↓ Instalar app</button><span class="sync-dot"></span><span class="sync-label">Datos sincronizados con el servidor</span><div class="top-avatar" id="topAvatar">C</div></div>
+      </header>
+      <section id="content" class="content-area"></section>
+      <footer class="app-footer">PERSONAL CÓBANO <span>•</span> Sistema de control interno</footer>
+    </main>
+  </div>
+
+  <div id="modalRoot"></div>
+  <div id="toastRoot" class="toast-root" aria-live="polite"></div>
+</body>
+</html>
