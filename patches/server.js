@@ -1842,16 +1842,31 @@ app.post('/api/push/unsubscribe', auth, only('admin','personal_admin','jefe','re
   res.json({ok:true});
 }));
 
+app.post('/api/announcements',auth,only('admin','jefe'),asyncRoute(async(req,res)=>{
+  const title=String(req.body?.title||'').trim(),message=String(req.body?.message||'').trim();
+  if(!title||title.length>120)return res.status(400).json({error:'El título es obligatorio y debe tener máximo 120 caracteres.'});
+  if(!message||message.length>1800)return res.status(400).json({error:'El aviso es obligatorio y debe tener máximo 1,800 caracteres.'});
+  const recipients=(await pool.query("SELECT id FROM users WHERE role='responsable' AND active=TRUE AND deleted_at IS NULL ORDER BY id")).rows;
+  if(!recipients.length)return res.status(409).json({error:'No hay responsables activos para recibir el aviso.'});
+  const batch=crypto.randomUUID();
+  for(const recipient of recipients){
+    await createNotification(Number(recipient.id),'AVISO_GENERAL',title,message,'announcements',null,'announcement:'+batch+':user:'+recipient.id);
+  }
+  await audit(req.user.id,'ENVIAR_AVISO_GENERAL','notifications',null,'Destinatarios='+recipients.length+'; título='+title);
+  res.status(201).json({ok:true,recipients:recipients.length});
+}));
 app.get('/api/notifications',auth,asyncRoute(async(req,res)=>{
-  if(!['admin','personal_admin'].includes(req.user.role)&&!(req.user.role==='checador'&&req.user.can_register_expenses))return res.status(403).json({error:'No tienes permiso para consultar avisos.'});
-  const filter=req.user.role==='checador'?" AND type='FONDO_RECIBIDO'":"";
+  const role=req.user.role;
+  if(!['admin','personal_admin','jefe'].includes(role)&&!(role==='checador'&&req.user.can_register_expenses)&&role!=='responsable')return res.status(403).json({error:'No tienes permiso para consultar avisos.'});
+  const filter=role==='checador'?" AND type='FONDO_RECIBIDO'":role==='responsable'?" AND type='AVISO_GENERAL'":"";
   const r=await pool.query("SELECT id,type,title,message,entity,entity_id,created_at,read_at FROM notifications WHERE user_id=$1 AND resolved_at IS NULL"+filter+" ORDER BY created_at DESC LIMIT 50",[req.user.id]);
   res.json(r.rows.map(x=>({...x,id:Number(x.id),entity_id:x.entity_id?Number(x.entity_id):null})));
 }));
 app.patch('/api/notifications/:id/read',auth,asyncRoute(async(req,res)=>{
-  if(['admin','personal_admin'].includes(req.user.role))await pool.query('UPDATE notifications SET read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND user_id=$2',[Number(req.params.id),req.user.id]);
-  else if(req.user.role==='checador'&&req.user.can_register_expenses)await pool.query("UPDATE notifications SET read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND user_id=$2 AND type='FONDO_RECIBIDO'",[Number(req.params.id),req.user.id]);
-  else return res.status(403).json({error:'No tienes permiso para marcar este aviso.'});
+  const role=req.user.role;
+  const filter=role==='checador'?" AND type='FONDO_RECIBIDO'":role==='responsable'?" AND type='AVISO_GENERAL'":"";
+  if(!['admin','personal_admin','jefe','responsable'].includes(role)&&!(role==='checador'&&req.user.can_register_expenses))return res.status(403).json({error:'No tienes permiso para marcar este aviso.'});
+  await pool.query('UPDATE notifications SET read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND user_id=$2 AND resolved_at IS NULL'+filter,[Number(req.params.id),req.user.id]);
   res.json({ok:true});
 }));
 app.patch('/api/notifications/:id/resolve',auth,only('admin','personal_admin','jefe'),asyncRoute(async(req,res)=>{
@@ -1912,7 +1927,7 @@ app.get('/api/dashboard', auth, asyncRoute(async (req, res) => {
     peopleCount = Number((await pool.query(`SELECT COUNT(*) AS c FROM personnel p WHERE p.deleted_at IS NULL AND p.active=TRUE AND p.responsible_user_id=$1
       AND NOT EXISTS(SELECT 1 FROM personnel_status_periods sp WHERE sp.personnel_id=p.id AND sp.start_date<=$2 AND sp.end_date>=$2)`, [req.user.id,today])).rows[0].c);
     attendanceToday = Number((await pool.query("SELECT COUNT(*) AS c FROM attendance WHERE deleted_at IS NULL AND attendance_date=$2::date AND responsible_user_id=$1 AND status IN ('ASISTENCIA','RETARDO')", [req.user.id,today])).rows[0].c);
-  } else if (['admin', 'personal_admin'].includes(req.user.role)) {
+  } else if (['admin', 'personal_admin', 'jefe'].includes(req.user.role)) {
     peopleCount = Number((await pool.query(`SELECT COUNT(*) AS c FROM personnel p WHERE p.deleted_at IS NULL AND p.active=TRUE
       AND NOT EXISTS(SELECT 1 FROM personnel_status_periods sp WHERE sp.personnel_id=p.id AND sp.start_date<=$1 AND sp.end_date>=$1)`,[today])).rows[0].c);
     attendanceToday = Number((await pool.query("SELECT COUNT(*) AS c FROM attendance WHERE deleted_at IS NULL AND attendance_date=$1::date AND status IN ('ASISTENCIA','RETARDO')", [today])).rows[0].c);
@@ -1925,15 +1940,18 @@ app.get('/api/dashboard', auth, asyncRoute(async (req, res) => {
       JOIN user_project_assignments upa ON upa.responsible_user_id=a.responsible_user_id AND upa.project_name=a.project
       WHERE upa.user_id=$1 AND a.deleted_at IS NULL AND a.attendance_date=$2::date AND a.status IN ('ASISTENCIA','RETARDO')`,[req.user.id,today])).rows[0].c);
   }
-  const alertsRole=['admin','personal_admin'].includes(req.user.role);
+  const alertsRole=['admin','personal_admin','jefe'].includes(req.user.role);
   const checkerFundsRole=req.user.role==='checador'&&!!req.user.can_register_expenses;
+  const responsibleAnnouncements=req.user.role==='responsable';
   let negativeBalanceAlerts=[];
   if(alertsRole) negativeBalanceAlerts=await syncNegativeBalanceNotifications(null);
   let notifications=[];
   if(alertsRole){
-    notifications=(await pool.query(`SELECT id,type,title,message,entity,entity_id,created_at,read_at FROM notifications WHERE user_id=$1 AND resolved_at IS NULL ORDER BY created_at DESC LIMIT 12`,[req.user.id])).rows.map(x=>({...x,id:Number(x.id)}));
+    notifications=(await pool.query(`SELECT id,type,title,message,entity,entity_id,created_at,read_at FROM notifications WHERE user_id=$1 AND resolved_at IS NULL ORDER BY created_at DESC LIMIT 20`,[req.user.id])).rows.map(x=>({...x,id:Number(x.id)}));
   }else if(checkerFundsRole){
     notifications=(await pool.query(`SELECT id,type,title,message,entity,entity_id,created_at,read_at FROM notifications WHERE user_id=$1 AND type='FONDO_RECIBIDO' AND resolved_at IS NULL ORDER BY created_at DESC LIMIT 12`,[req.user.id])).rows.map(x=>({...x,id:Number(x.id)}));
+  }else if(responsibleAnnouncements){
+    notifications=(await pool.query(`SELECT id,type,title,message,entity,entity_id,created_at,read_at FROM notifications WHERE user_id=$1 AND type='AVISO_GENERAL' AND resolved_at IS NULL ORDER BY created_at DESC LIMIT 20`,[req.user.id])).rows.map(x=>({...x,id:Number(x.id)}));
   }
   const unreadNotifications=notifications.filter(x=>!x.read_at).length;
   // The non-alert dashboard may show financial facts only within the user's own authorized scope.
@@ -1945,11 +1963,11 @@ app.get('/api/dashboard', auth, asyncRoute(async (req, res) => {
   }else if(req.user.role==='checador'&&checkerFundsRole){
     const sums=(await pool.query("SELECT COALESCE((SELECT SUM(amount) FROM checker_fund_transfers WHERE checker_user_id=$1),0)::numeric AS income,COALESCE((SELECT SUM(amount) FROM expenses WHERE checker_user_id=$1 AND deleted_at IS NULL),0)::numeric AS egress",[req.user.id])).rows[0];
     expenseSummary={income:Number(sums.income),egress:Number(sums.egress),balance:Number(sums.income)-Number(sums.egress)};
-  }else if(req.user.role==='consulta'&&canViewAllExpenses(req.user)){
+  }else if(req.user.role==='jefe'||(req.user.role==='consulta'&&canViewAllExpenses(req.user))){
     const sums=(await pool.query("SELECT COALESCE(SUM(CASE WHEN movement_type='INGRESO' THEN amount ELSE 0 END),0)::numeric AS income,COALESCE(SUM(CASE WHEN movement_type='EGRESO' THEN amount ELSE 0 END),0)::numeric AS egress,COALESCE(SUM(CASE WHEN movement_type='INGRESO' THEN amount ELSE -amount END),0)::numeric AS balance FROM expenses WHERE deleted_at IS NULL")).rows[0];
     expenseSummary={income:Number(sums.income),egress:Number(sums.egress),balance:Number(sums.balance)};
   }
-  res.json({ peopleCount, attendanceToday, notifications, unreadNotifications, negativeBalanceAlerts, expenseSummary, canSeeAlerts:alertsRole, canSeeCheckerFunds:checkerFundsRole });
+  res.json({ peopleCount, attendanceToday, notifications, unreadNotifications, negativeBalanceAlerts, expenseSummary, canSeeAlerts:alertsRole, canSeeCheckerFunds:checkerFundsRole, canSeeAnnouncements:responsibleAnnouncements, canSendAnnouncements:['admin','jefe'].includes(req.user.role), canResetSystem:req.user.role==='admin' });
 }));
 app.get('/api/dashboard/active-personnel', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   const today=mexicoTodayISO(),args=[today];
@@ -1982,7 +2000,7 @@ async function start() {
   console.log('Conexión PostgreSQL verificada. Aplicando esquema...');
   await pool.query(SCHEMA);
   await initializeWebPush();
-  console.log('Notificaciones push listas para Administrador general y Administrador de personal.');
+  console.log('Notificaciones push listas para Administrador general, Administrador de personal, Jefe y usuarios autorizados.');
   console.log('Esquema PostgreSQL listo. Revisando elementos vencidos en Eliminados...');
   await purgeExpiredTrash();
   const trashTimer=setInterval(()=>purgeExpiredTrash().catch(err=>console.error('Error al vaciar la papelera:',err.message)),60*60*1000);
