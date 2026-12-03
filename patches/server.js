@@ -908,7 +908,7 @@ app.get('/api/personnel', auth, asyncRoute(async (req, res) => {
   const r = await pool.query(sql, args);
   res.json(r.rows.map(p => ({ ...p, id: Number(p.id), responsible_user_id: Number(p.responsible_user_id), photo_url: p.photo_path ? `/api/files/${encodeURIComponent(p.photo_path)}` : null })));
 }));
-app.post('/api/personnel', auth, only('admin', 'personal_admin', 'responsable'), asyncRoute(async (req, res) => {
+app.post('/api/personnel', auth, only('admin', 'personal_admin', 'jefe', 'responsable'), asyncRoute(async (req, res) => {
   const b = req.body;
   if (!b.name || !String(b.name).trim()) return res.status(400).json({ error: 'El nombre del trabajador es obligatorio.' });
   const responsibleId = req.user.role === 'responsable' ? req.user.id : Number(b.responsible_user_id || req.user.id);
@@ -925,7 +925,7 @@ app.post('/api/personnel', auth, only('admin', 'personal_admin', 'responsable'),
   await audit(req.user.id, 'CREAR', 'personnel', r.rows[0].id);
   res.status(201).json(r.rows[0]);
 }));
-app.patch('/api/personnel/:id', auth, only('admin', 'personal_admin', 'responsable'), asyncRoute(async (req, res) => {
+app.patch('/api/personnel/:id', auth, only('admin', 'personal_admin', 'jefe', 'responsable'), asyncRoute(async (req, res) => {
   const id = Number(req.params.id);
   const p = (await pool.query('SELECT * FROM personnel WHERE id=$1 AND deleted_at IS NULL', [id])).rows[0];
   if (!p) return res.status(404).json({ error: 'Trabajador no encontrado.' });
@@ -948,7 +948,7 @@ app.patch('/api/personnel/:id', auth, only('admin', 'personal_admin', 'responsab
   res.json({ ok: true });
 }));
 
-app.delete('/api/personnel/:id', auth, only('admin','personal_admin','responsable'), asyncRoute(async(req,res)=>{
+app.delete('/api/personnel/:id', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   const id=Number(req.params.id),reason=String(req.body?.reason||'').trim();
   const p=(await pool.query('SELECT * FROM personnel WHERE id=$1 AND deleted_at IS NULL',[id])).rows[0];
   if(!p)return res.status(404).json({error:'Trabajador no encontrado o ya está en Eliminados.'});
@@ -960,14 +960,14 @@ app.delete('/api/personnel/:id', auth, only('admin','personal_admin','responsabl
 }));
 
 // Active responsible/project options for controlled personnel transfers.
-app.get('/api/personnel/transfer-options', auth, only('admin','personal_admin','responsable'), asyncRoute(async (req,res)=>{
+app.get('/api/personnel/transfer-options', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async (req,res)=>{
   const responsibles=(await pool.query("SELECT id,name FROM users WHERE role='responsable' AND active=TRUE ORDER BY name")).rows.map(x=>({id:Number(x.id),name:x.name}));
   const projectRows=(await pool.query(`SELECT responsible_user_id,project_name FROM responsible_projects WHERE active=TRUE ORDER BY project_name`)).rows;
   const projectsByResponsible={};
   for(const row of projectRows){const key=String(row.responsible_user_id);projectsByResponsible[key]??=[];projectsByResponsible[key].push(row.project_name);}
   res.json({responsibles,projects_by_responsible:projectsByResponsible});
 }));
-app.post('/api/personnel/:id/transfer', auth, only('admin','personal_admin','responsable'), asyncRoute(async(req,res)=>{
+app.post('/api/personnel/:id/transfer', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   const id=Number(req.params.id), b=req.body;
   const effectiveDate=String(b.effective_date||mexicoTodayISO());
   const targetId=Number(b.to_responsible_id);
@@ -997,7 +997,7 @@ app.post('/api/personnel/:id/transfer', auth, only('admin','personal_admin','res
   await audit(req.user.id,'TRANSFERIR','personnel',id,`responsable=${before.responsible_user_id}->${targetId}; proyecto=${before.project||''}->${project}; fecha=${effectiveDate}`);
   res.json({ok:true,personnel_id:id,responsible_user_id:targetId,project});
 }));
-app.post('/api/personnel/:id/terminate', auth, only('admin','personal_admin','responsable'), asyncRoute(async(req,res)=>{
+app.post('/api/personnel/:id/terminate', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   const id=Number(req.params.id), effectiveDate=String(req.body.terminated_on||mexicoTodayISO()), reason=String(req.body.reason||'').trim();
   if(!validISODate(effectiveDate)||effectiveDate>mexicoTodayISO()) return res.status(400).json({error:'La fecha de baja debe ser válida y no puede ser futura.'});
   const p=(await pool.query('SELECT * FROM personnel WHERE id=$1',[id])).rows[0];
@@ -1012,7 +1012,7 @@ app.post('/api/personnel/:id/terminate', auth, only('admin','personal_admin','re
   await audit(req.user.id,wasTerminated?'CORREGIR_BAJA':'BAJA_PROYECTO','personnel',id,`${effectiveDate}; ${reason}`);
   res.json({ok:true,terminated_on:effectiveDate,corrected:wasTerminated});
 }));
-app.post('/api/personnel/:id/reactivate', auth, only('admin','personal_admin','responsable'), asyncRoute(async(req,res)=>{
+app.post('/api/personnel/:id/reactivate', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   const id=Number(req.params.id);
   const p=(await pool.query('SELECT * FROM personnel WHERE id=$1',[id])).rows[0];
   if(!p) return res.status(404).json({error:'Trabajador no encontrado.'});
@@ -1022,7 +1022,7 @@ app.post('/api/personnel/:id/reactivate', auth, only('admin','personal_admin','r
   await audit(req.user.id,'REACTIVAR','personnel',id,'Reingreso/corrección de baja');
   res.json({ok:true});
 }));
-app.get('/api/personnel/status-periods', auth, only('admin','personal_admin','responsable'), asyncRoute(async(req,res)=>{
+app.get('/api/personnel/status-periods', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   let sql=`SELECT sp.id,sp.personnel_id,p.name AS personnel_name,p.project,sp.status,sp.start_date,sp.end_date,sp.note,
     sp.created_at,sp.created_by,u.name AS responsible_name
     FROM personnel_status_periods sp JOIN personnel p ON p.id=sp.personnel_id JOIN users u ON u.id=p.responsible_user_id WHERE 1=1`;
@@ -1035,7 +1035,7 @@ app.get('/api/personnel/status-periods', auth, only('admin','personal_admin','re
   const r=await pool.query(sql,args);
   res.json(r.rows.map(x=>({...x,id:Number(x.id),personnel_id:Number(x.personnel_id),start_date:String(x.start_date).slice(0,10),end_date:String(x.end_date).slice(0,10)})));
 }));
-app.post('/api/personnel/:id/periods', auth, only('admin','personal_admin','responsable'), asyncRoute(async(req,res)=>{
+app.post('/api/personnel/:id/periods', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   const id=Number(req.params.id),b=req.body,status=String(b.status||'').toUpperCase();
   const start=String(b.start_date||''),end=String(b.end_date||'');
   if(!['DESCANSO','VACACIONES','INCAPACIDAD'].includes(status))return res.status(400).json({error:'Selecciona descanso, vacaciones o incapacidad.'});
@@ -1055,7 +1055,7 @@ app.post('/api/personnel/:id/periods', auth, only('admin','personal_admin','resp
   await audit(req.user.id,'PROGRAMAR_AUSENCIA','personnel',id,`${status}; ${start} a ${end}`);
   res.status(201).json({ok:true,id:Number(r.rows[0].id)});
 }));
-app.delete('/api/personnel/status-periods/:periodId', auth, only('admin','personal_admin','responsable'), asyncRoute(async(req,res)=>{
+app.delete('/api/personnel/status-periods/:periodId', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   const id=Number(req.params.periodId);
   const period=(await pool.query(`SELECT sp.*,p.responsible_user_id,p.name FROM personnel_status_periods sp JOIN personnel p ON p.id=sp.personnel_id WHERE sp.id=$1`,[id])).rows[0];
   if(!period)return res.status(404).json({error:'Periodo no encontrado.'});
@@ -1066,7 +1066,7 @@ app.delete('/api/personnel/status-periods/:periodId', auth, only('admin','person
   res.json({ok:true});
 }));
 
-app.post('/api/personnel/:id/face', auth, only('admin', 'personal_admin', 'responsable'), asyncRoute(async (req, res) => {
+app.post('/api/personnel/:id/face', auth, only('admin', 'personal_admin', 'jefe', 'responsable'), asyncRoute(async (req, res) => {
   const id = Number(req.params.id);
   const p = (await pool.query('SELECT * FROM personnel WHERE id=$1 AND deleted_at IS NULL', [id])).rows[0];
   if (!p) return res.status(404).json({ error: 'Trabajador no encontrado.' });
@@ -1079,7 +1079,7 @@ app.post('/api/personnel/:id/face', auth, only('admin', 'personal_admin', 'respo
   await audit(req.user.id, 'REGISTRAR_ROSTRO', 'personnel', id);
   res.json({ ok: true });
 }));
-app.delete('/api/personnel/:id/face', auth, only('admin', 'personal_admin', 'responsable'), asyncRoute(async (req, res) => {
+app.delete('/api/personnel/:id/face', auth, only('admin', 'personal_admin', 'jefe', 'responsable'), asyncRoute(async (req, res) => {
   const id = Number(req.params.id);
   const p = (await pool.query('SELECT * FROM personnel WHERE id=$1 AND deleted_at IS NULL', [id])).rows[0];
   if (!p) return res.status(404).json({ error: 'Trabajador no encontrado.' });
@@ -1088,7 +1088,7 @@ app.delete('/api/personnel/:id/face', auth, only('admin', 'personal_admin', 'res
   await audit(req.user.id, 'ELIMINAR_PLANTILLA_FACIAL', 'personnel', id);
   res.json({ ok: true });
 }));
-app.post('/api/personnel/:id/photo', auth, only('admin', 'personal_admin', 'responsable'), upload.single('file'), asyncRoute(async (req, res) => {
+app.post('/api/personnel/:id/photo', auth, only('admin', 'personal_admin', 'jefe', 'responsable'), upload.single('file'), asyncRoute(async (req, res) => {
   const id = Number(req.params.id);
   const p = (await pool.query('SELECT * FROM personnel WHERE id=$1 AND deleted_at IS NULL', [id])).rows[0];
   if (!p) return res.status(404).json({ error: 'Trabajador no encontrado.' });
@@ -1160,7 +1160,7 @@ app.get('/api/personnel/:id/documents/:type',auth,only('admin','personal_admin',
   res.send(file.buffer);
 }));
 // Daily personnel overview combines attendance, scheduled leave, project assignment and same-day termination.
-app.get('/api/checker/roster', auth, only('admin','personal_admin','responsable','checador'), asyncRoute(async(req,res)=>{
+app.get('/api/checker/roster', auth, only('admin','personal_admin','jefe','responsable','checador'), asyncRoute(async(req,res)=>{
   const project=String(req.query.project||'').trim();
   const date=String(req.query.date||mexicoTodayISO());
   if(!project)return res.status(400).json({error:'Selecciona un proyecto.'});
@@ -1279,7 +1279,7 @@ app.post('/api/attendance', auth, only('admin', 'personal_admin', 'responsable',
     throw e;
   }
 }));
-app.delete('/api/attendance/period', auth, only('admin','personal_admin','responsable'), asyncRoute(async(req,res)=>{
+app.delete('/api/attendance/period', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   const from=String(req.body?.from||''),to=String(req.body?.to||''),reason=String(req.body?.reason||'').trim();
   if(!validISODate(from)||!validISODate(to)||to<from)return res.status(400).json({error:'Selecciona un periodo válido.'});
   if(!reason)return res.status(400).json({error:'Indica el motivo de la eliminación.'});
@@ -1293,7 +1293,7 @@ app.delete('/api/attendance/period', auth, only('admin','personal_admin','respon
   res.json({ok:true,deleted:deleted.rowCount,expires_in_days:7});
 }));
 
-app.delete('/api/attendance/:id', auth, only('admin','personal_admin','responsable'), asyncRoute(async(req,res)=>{
+app.delete('/api/attendance/:id', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   const id=Number(req.params.id),reason=String(req.body?.reason||'').trim();
   const row=(await pool.query('SELECT * FROM attendance WHERE id=$1 AND deleted_at IS NULL',[id])).rows[0];
   if(!row)return res.status(404).json({error:'Registro de asistencia no encontrado o ya está en Eliminados.'});
@@ -1304,7 +1304,7 @@ app.delete('/api/attendance/:id', auth, only('admin','personal_admin','responsab
   res.json({ok:true,expires_in_days:7});
 }));
 
-app.patch('/api/attendance/:id', auth, only('admin', 'personal_admin', 'responsable'), asyncRoute(async (req, res) => {
+app.patch('/api/attendance/:id', auth, only('admin', 'personal_admin', 'jefe', 'responsable'), asyncRoute(async (req, res) => {
   const id = Number(req.params.id);
   const old = (await pool.query('SELECT * FROM attendance WHERE id=$1 AND deleted_at IS NULL', [id])).rows[0];
   if (!old) return res.status(404).json({ error: 'Registro de asistencia no encontrado.' });
@@ -1720,7 +1720,7 @@ app.get('/api/files/:name', auth, asyncRoute(async (req, res) => {
 }));
 
 // Eliminados: soft-delete reversible durante siete días, con purga automática.
-app.get('/api/trash', auth, only('admin','personal_admin','responsable'), asyncRoute(async(req,res)=>{
+app.get('/api/trash', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   await purgeExpiredTrash();
   // Each query is independent and therefore uses the same $1 placeholder for a responsible's scope.
   // Reusing an accumulating parameter array here would bind $2/$3 in later queries and fail.
@@ -1750,7 +1750,7 @@ app.get('/api/trash', auth, only('admin','personal_admin','responsable'), asyncR
   res.json({items,retention_days:TRASH_RETENTION_DAYS});
 }));
 
-app.post('/api/trash/:type/:id/restore', auth, only('admin','personal_admin','responsable'), asyncRoute(async(req,res)=>{
+app.post('/api/trash/:type/:id/restore', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   const type=String(req.params.type),id=Number(req.params.id);
   if(!Number.isInteger(id)||id<=0||!['personnel','attendance','expenses'].includes(type))return res.status(400).json({error:'Elemento de papelera inválido.'});
   let row;
@@ -1780,7 +1780,7 @@ app.post('/api/trash/:type/:id/restore', auth, only('admin','personal_admin','re
   res.json({ok:true});
 }));
 
-app.delete('/api/trash/:type/:id', auth, only('admin','personal_admin','responsable'), asyncRoute(async(req,res)=>{
+app.delete('/api/trash/:type/:id', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   const type=String(req.params.type),id=Number(req.params.id);
   if(!Number.isInteger(id)||id<=0||!['personnel','attendance','expenses'].includes(type))return res.status(400).json({error:'Elemento de papelera inválido.'});
   let row;
@@ -1942,7 +1942,7 @@ app.get('/api/dashboard', auth, asyncRoute(async (req, res) => {
   }
   res.json({ peopleCount, attendanceToday, notifications, unreadNotifications, negativeBalanceAlerts, expenseSummary, canSeeAlerts:alertsRole, canSeeCheckerFunds:checkerFundsRole });
 }));
-app.get('/api/dashboard/active-personnel', auth, only('admin','personal_admin','responsable'), asyncRoute(async(req,res)=>{
+app.get('/api/dashboard/active-personnel', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   const today=mexicoTodayISO(),args=[today];
   let sql=`SELECT p.id,p.name,p.project,p.position,p.responsible_user_id,u.name AS responsible_name
     FROM personnel p JOIN users u ON u.id=p.responsible_user_id
