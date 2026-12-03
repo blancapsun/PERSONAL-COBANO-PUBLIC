@@ -664,6 +664,7 @@ async function renderExpenses(root, preferredResponsibleId=''){
   if(expenseResponsibleSelect && preservedResponsible && [...expenseResponsibleSelect.options].some(o=>o.value===preservedResponsible))expenseResponsibleSelect.value=preservedResponsible;
   if(isAdmin&&$('#expenseEntryResponsible')&&expenseResponsibleSelect?.value)$('#expenseEntryResponsible').value=expenseResponsibleSelect.value;
   state.expenseFilterResponsibleId=expenseResponsibleSelect?.value||'';
+  if($('#expenseProjectFilter')&&state.expenseFilterProject)$('#expenseProjectFilter').value=state.expenseFilterProject;
   let activeType=state.expenseMovementType||'TODOS';
   if($('#expenseSearch'))$('#expenseSearch').value=state.expenseSearchText||'';
   $$('[data-expense-type]').forEach(b=>b.classList.toggle('active',b.dataset.expenseType===activeType));
@@ -724,15 +725,16 @@ async function renderExpenses(root, preferredResponsibleId=''){
     root.insertAdjacentHTML('beforeend',renderResponsibleCheckerFunds(checkerFunds));
     bindCheckerFundTransferForm(root,checkerFunds);
   }
-  $('#expenseResponsible')?.addEventListener('change',()=>{state.expenseFilterResponsibleId=$('#expenseResponsible').value||'';const entry=$('#expenseEntryResponsible');if(entry)entry.value=state.expenseFilterResponsibleId;draw();});$('#expenseEntryResponsible')?.addEventListener('change',()=>{if(isAdmin){state.expenseFilterResponsibleId=$('#expenseEntryResponsible').value||'';if($('#expenseResponsible'))$('#expenseResponsible').value=state.expenseFilterResponsibleId;draw();}});$('#expenseSearch').addEventListener('input',()=>{state.expenseSearchText=$('#expenseSearch').value;draw();});
+  $('#expenseResponsible')?.addEventListener('change',()=>{state.expenseFilterResponsibleId=$('#expenseResponsible').value||'';const entry=$('#expenseEntryResponsible');if(entry)entry.value=state.expenseFilterResponsibleId;draw();});$('#expenseProjectFilter')?.addEventListener('change',()=>{state.expenseFilterProject=$('#expenseProjectFilter').value||'';draw();});$('#expenseEntryResponsible')?.addEventListener('change',()=>{if(isAdmin){state.expenseFilterResponsibleId=$('#expenseEntryResponsible').value||'';if($('#expenseResponsible'))$('#expenseResponsible').value=state.expenseFilterResponsibleId;draw();}});$('#expenseSearch').addEventListener('input',()=>{state.expenseSearchText=$('#expenseSearch').value;draw();});
   $$('[data-expense-type]').forEach(b=>b.addEventListener('click',()=>{activeType=b.dataset.expenseType;state.expenseMovementType=activeType;$$('[data-expense-type]').forEach(x=>x.classList.toggle('active',x===b));draw();}));
   $('#printExpenses').addEventListener('click',()=>window.print());
   const exportFile=async(period)=>{
     const rid=canViewAll?$('#expenseResponsible')?.value||'':'';
+    const project=isChief?$('#expenseProjectFilter')?.value||'':'';
     const button=period==='week'?$('#exportCurrentWeek'):$('#exportAllWeeks');
     const oldText=button.textContent;button.disabled=true;button.textContent='Generando…';
     try{
-      const response=await fetch(`/api/expenses/export.xlsx?period=${encodeURIComponent(period)}${rid?`&responsible_user_id=${encodeURIComponent(rid)}`:''}`,{credentials:'same-origin'});
+      const response=await fetch(`/api/expenses/export.xlsx?period=${encodeURIComponent(period)}${rid?`&responsible_user_id=${encodeURIComponent(rid)}`:''}${project?`&project=${encodeURIComponent(project)}`:''}`,{credentials:'same-origin'});
       if(!response.ok){const data=await response.json();throw new Error(data.error||'No se pudo exportar el reporte.');}
       const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=period==='week'?`PERSONAL_COBANO_SEMANA_${week.start}.xlsx`:'PERSONAL_COBANO_TODAS_LAS_SEMANAS.xlsx';a.click();URL.revokeObjectURL(url);toast(period==='week'?'Estado de cuenta de la semana descargado.':'Historial de todas las semanas descargado.');
     }catch(e){toast(e.message,'error');}finally{button.disabled=false;button.textContent=oldText;}
@@ -754,8 +756,8 @@ async function renderExpenses(root, preferredResponsibleId=''){
     };
     $('#expenseEntryResponsible')?.addEventListener('change',e=>refreshExpenseProjects(e.target.value));
     const type=$('#movementType'),category=$('#movementCategory');
-    type.addEventListener('change',()=>{const list=type.value==='INGRESO'?incomeCategories:expenseCategories;category.innerHTML=list.map(x=>`<option>${x}</option>`).join('');$('#expenseForm button[type=submit]').textContent=type.value==='INGRESO'?'＋ Guardar ingreso':'− Guardar gasto';});
-    form.addEventListener('submit',async e=>{e.preventDefault();const submit=form.querySelector('button[type=submit]');const data=new FormData(form);if(!String(data.get('project')||'').trim())return toast('Selecciona uno de los proyectos asignados al responsable.','error');const savedResponsible=isAdmin?String(data.get('responsible_user_id')||''):'';if(isAdmin&&savedResponsible)state.expenseFilterResponsibleId=savedResponsible;submit.disabled=true;try{await api('/api/expenses',{method:'POST',body:data});toast(data.get('movement_type')==='INGRESO'?'Ingreso registrado correctamente.':'Gasto registrado correctamente.');await renderExpenses(root,savedResponsible||state.expenseFilterResponsibleId);}catch(err){toast(err.message,'error');submit.disabled=false;}});
+    type?.addEventListener('change',()=>{const list=type.value==='INGRESO'?incomeCategories:expenseCategories;category.innerHTML=list.map(x=>`<option>${x}</option>`).join('');$('#expenseForm button[type=submit]').textContent=type.value==='INGRESO'?'＋ Guardar ingreso':'− Guardar gasto';});
+    form.addEventListener('submit',async e=>{e.preventDefault();const submit=form.querySelector('button[type=submit]');const data=new FormData(form);if(!isChief&&!String(data.get('project')||'').trim())return toast('Selecciona uno de los proyectos asignados al responsable.','error');const savedResponsible=isAdmin?String(data.get('responsible_user_id')||''):'';if(isAdmin&&savedResponsible)state.expenseFilterResponsibleId=savedResponsible;submit.disabled=true;try{await api('/api/expenses',{method:'POST',body:data});toast(data.get('movement_type')==='INGRESO'?'Ingreso registrado correctamente.':'Gasto registrado correctamente.');await renderExpenses(root,savedResponsible||state.expenseFilterResponsibleId);}catch(err){toast(err.message,'error');submit.disabled=false;}});
   }
   draw();
 }
