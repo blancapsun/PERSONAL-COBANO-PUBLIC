@@ -1586,13 +1586,23 @@ app.post('/api/push/unsubscribe', auth, only('admin','personal_admin'), asyncRou
   res.json({ok:true});
 }));
 
-app.get('/api/notifications', auth, only('admin','personal_admin'), asyncRoute(async(req,res)=>{
-  const r=await pool.query(`SELECT id,type,title,message,entity,entity_id,created_at,read_at FROM notifications
-    WHERE user_id=$1 AND resolved_at IS NULL ORDER BY created_at DESC LIMIT 50`,[req.user.id]);
+app.get('/api/notifications',auth,asyncRoute(async(req,res)=>{
+  if(!['admin','personal_admin'].includes(req.user.role)&&!(req.user.role==='checador'&&req.user.can_register_expenses))return res.status(403).json({error:'No tienes permiso para consultar avisos.'});
+  const filter=req.user.role==='checador'?" AND type='FONDO_RECIBIDO'":"";
+  const r=await pool.query("SELECT id,type,title,message,entity,entity_id,created_at,read_at FROM notifications WHERE user_id=$1 AND resolved_at IS NULL"+filter+" ORDER BY created_at DESC LIMIT 50",[req.user.id]);
   res.json(r.rows.map(x=>({...x,id:Number(x.id),entity_id:x.entity_id?Number(x.entity_id):null})));
 }));
-app.patch('/api/notifications/:id/read', auth, only('admin','personal_admin'), asyncRoute(async(req,res)=>{
-  await pool.query('UPDATE notifications SET read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND user_id=$2',[Number(req.params.id),req.user.id]);
+app.patch('/api/notifications/:id/read',auth,asyncRoute(async(req,res)=>{
+  if(['admin','personal_admin'].includes(req.user.role))await pool.query('UPDATE notifications SET read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND user_id=$2',[Number(req.params.id),req.user.id]);
+  else if(req.user.role==='checador'&&req.user.can_register_expenses)await pool.query("UPDATE notifications SET read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND user_id=$2 AND type='FONDO_RECIBIDO'",[Number(req.params.id),req.user.id]);
+  else return res.status(403).json({error:'No tienes permiso para marcar este aviso.'});
+  res.json({ok:true});
+}));
+app.patch('/api/notifications/:id/resolve',auth,only('admin','personal_admin'),asyncRoute(async(req,res)=>{
+  const id=Number(req.params.id);if(!Number.isInteger(id)||id<=0)return res.status(400).json({error:'Aviso inválido.'});
+  const r=await pool.query("UPDATE notifications SET resolved_at=COALESCE(resolved_at,NOW()),resolved_by=$2,read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND user_id=$2 AND resolved_at IS NULL RETURNING id",[id,req.user.id]);
+  if(!r.rowCount)return res.status(404).json({error:'El aviso ya fue atendido o no pertenece a tu cuenta.'});
+  await audit(req.user.id,'MARCAR_AVISO_ATENDIDO','notifications',id,'Atendido desde el panel administrativo');
   res.json({ok:true});
 }));
 app.post('/api/notifications/read-all', auth, only('admin','personal_admin'), asyncRoute(async(req,res)=>{
