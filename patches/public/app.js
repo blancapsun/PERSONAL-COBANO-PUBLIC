@@ -409,7 +409,50 @@ async function renderAttendance(root){
 }
 function statusBg(k){return ({ASISTENCIA:'#e9f6ee',FALTA:'#fff0f0',RETARDO:'#fff3e5',PERMISO:'#edf3ff',INCAPACIDAD:'#f2edfa',DESCANSO:'#eff1f4',VACACIONES:'#e5f5f3',PENDIENTE:'#fff8e5',OTRO_PROYECTO:'#eef4fb',BAJA:'#fae9e9'})[k];}
 function statusFg(k){return ({ASISTENCIA:'#21865b',FALTA:'#b33d3d',RETARDO:'#b86c1e',PERMISO:'#426eb6',INCAPACIDAD:'#7955aa',DESCANSO:'#707b89',VACACIONES:'#168278',PENDIENTE:'#9a7416',OTRO_PROYECTO:'#426b98',BAJA:'#9e3434'})[k];}
+function renderResponsibleCheckerFunds(funds){
+ const checkers=funds.checkers||[],eligible=checkers.filter(x=>x.active&&x.can_register_expenses);
+ const rows=checkers.length?checkers.map(x=>'<tr><td><b>'+esc(x.name)+'</b><small style="display:block;color:#8795a6">'+(x.can_register_expenses?'Gastos autorizados':'Solo asistencia')+'</small></td><td>'+money(x.total_received)+'</td><td>'+money(x.total_spent)+'</td><td><b>'+money(x.available)+'</b></td></tr>').join(''):'<tr><td colspan="4">No tienes checadores asignados.</td></tr>';
+ let form='';
+ if(eligible.length){
+  const opts=eligible.map(x=>'<option value="'+x.id+'">'+esc(x.name)+'</option>').join('');
+  const first=eligible[0].projects||[];
+  const pOpts=first.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('');
+  form='<form id="checkerFundTransferForm" class="form-grid" style="margin-top:16px"><div class="span-2"><b>Entregar dinero a un checador</b><small class="field-hint">Elige un usuario autorizado y uno de sus proyectos.</small></div><label>Checador<select id="checkerFundRecipient" name="checker_user_id" required>'+opts+'</select></label><label>Proyecto<select id="checkerFundProject" name="project" required>'+pOpts+'</select></label><label>Importe (MXN)<input name="amount" type="number" min="0.01" step="0.01" required placeholder="500.00"/></label><label>Fecha<input name="transfer_date" type="date" value="'+mexicoDate()+'" required/></label><label class="span-2">Concepto<input name="description" maxlength="240" placeholder="Ej. fondo de operación del proyecto"/></label><div class="span-2 form-actions"><button class="btn primary" type="submit">＋ Entregar fondos</button></div></form>';
+ }else form='<div class="notice warning" style="margin-top:12px">No hay checadores autorizados para registrar gastos. El administrador puede activar el permiso desde Usuarios y permisos.</div>';
+ const transferRows=(funds.transfers||[]).slice(0,30).map(x=>'<tr><td>'+esc(x.transfer_date)+'</td><td>'+esc(x.checker_name)+'</td><td>'+esc(x.project)+'</td><td>'+money(x.amount)+'</td></tr>').join('')||'<tr><td colspan="4">Todavía no hay entregas de fondos.</td></tr>';
+ return '<div class="panel" id="checkerFundsManager"><div class="panel-head"><div><h3>Dinero compartido con checadores</h3><p>Entrega fondos y revisa cuánto recibió y comprobó cada persona.</p></div><span class="chip">'+eligible.length+' autorizados</span></div>'+
+ '<div class="table-wrap"><table class="data-table"><thead><tr><th>Checador</th><th>Recibido</th><th>Gastado</th><th>Disponible</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+form+
+ '<div class="panel-head" style="margin-top:18px"><div><h3>Entregas recientes</h3><p>Historial de fondos compartidos.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Checador</th><th>Proyecto</th><th>Importe</th></tr></thead><tbody>'+transferRows+'</tbody></table></div>'+
+ '<div class="notice" style="margin-top:12px">Cuando entregas $500, tu saldo disponible disminuye $500. Si el checador gasta $80, su saldo baja a $420. Ese gasto se muestra en tu estado de cuenta, pero no se descuenta otra vez de tu saldo general.</div></div>';
+}
+async function renderCheckerExpenses(root){
+ const results=await Promise.all([api('/api/checker-funds'),api('/api/expenses'),api('/api/projects')]);
+ const funds=results[0],rows=results[1],projectData=results[2];
+ const projects=(projectData.projects||[]).map(x=>typeof x==='string'?x:(x.project_name||x.project||'')).filter(Boolean);
+ const available=Number(funds.available||0);
+ const categories=['Combustible','Alimentación','Hospedaje','Transporte','Herramientas','Materiales','Mantenimiento','Papelería','Otros'];
+ const transfers=(funds.transfers||[]).map(x=>'<tr><td>'+esc(x.transfer_date)+'</td><td>'+esc(x.project)+'</td><td>'+esc(x.description||'Fondos entregados por el responsable')+'</td><td>'+money(x.amount)+'</td></tr>').join('')||'<tr><td colspan="4">Aún no recibes fondos.</td></tr>';
+ const projectOptions=projects.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('');
+ const categoryOptions=categories.map(x=>'<option>'+x+'</option>').join('');
+ let form=available>0.009?'<form id="checkerExpenseForm" class="form-grid"><label>Fecha<input name="expense_date" type="date" value="'+mexicoDate()+'" required/></label><label>Proyecto<select name="project" required><option value="">Selecciona proyecto</option>'+projectOptions+'</select></label><label>Categoría<select name="category" required>'+categoryOptions+'</select></label><label>Importe (MXN)<input name="amount" type="number" min="0.01" max="'+available.toFixed(2)+'" step="0.01" required placeholder="0.00"/></label><label class="span-2">Descripción<input name="description" maxlength="240" required placeholder="Ej. combustible para recorrido"/></label><label>Forma de pago<select name="payment_method"><option value="">Selecciona</option><option>Efectivo</option><option>Tarjeta</option><option>Transferencia</option><option>Otro</option></select></label><label>Ticket o comprobante<input name="receipt" type="file" accept="image/jpeg,image/png,image/webp,application/pdf"/></label><label class="span-2">Observaciones<input name="notes" placeholder="Opcional"/></label><div class="span-2 form-actions"><button class="btn primary" type="submit">− Guardar gasto</button></div></form>':'<div class="notice warning">No tienes saldo disponible. Solicita una nueva entrega a tu responsable.</div>';
+ const expenseRows=rows.map(x=>'<tr><td>'+esc(x.expense_date)+'</td><td>'+esc(x.project||'—')+'</td><td>'+esc(x.category)+'</td><td>'+esc(x.description)+'</td><td><b class="egress-text">−'+money(x.amount)+'</b></td><td>'+(x.receipt_url?'<a class="receipt-link" href="'+x.receipt_url+'" target="_blank" rel="noopener">Ver comprobante ↗</a>':'—')+'</td></tr>').join('')||'<tr><td colspan="6">Todavía no registras gastos.</td></tr>';
+ root.innerHTML=pageHead('Finanzas · Mis fondos','Registra los gastos pagados con los fondos que te entregó tu responsable.')+
+ '<div class="grid stats-grid"><div class="stat-card"><div class="stat-label">Dinero recibido</div><div class="stat-value">'+money(funds.total_received)+'</div></div><div class="stat-card"><div class="stat-label">Gastos comprobados</div><div class="stat-value">'+money(funds.total_spent)+'</div></div><div class="stat-card"><div class="stat-label">Saldo disponible</div><div class="stat-value">'+money(available)+'</div></div></div>'+
+ '<div class="panel"><div class="panel-head"><div><h3>Fondos que te entregaron</h3><p>Historial de entregas de tu responsable.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Proyecto</th><th>Concepto</th><th>Recibido</th></tr></thead><tbody>'+transfers+'</tbody></table></div></div>'+
+ '<div class="panel expense-form-panel"><div class="panel-head"><div><h3>Registrar gasto</h3><p>El importe se descontará de tu saldo disponible.</p></div><span class="chip">Disponible: '+money(available)+'</span></div>'+form+'</div>'+
+ '<div class="panel"><div class="panel-head"><div><h3>Mis gastos</h3><p>Movimientos registrados con tus fondos.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Proyecto</th><th>Categoría</th><th>Descripción</th><th>Importe</th><th>Comprobante</th></tr></thead><tbody>'+expenseRows+'</tbody></table></div></div>';
+ const frm=$('#checkerExpenseForm');
+ frm?.addEventListener('submit',async e=>{
+  e.preventDefault();const button=frm.querySelector('button[type=submit]'),fd=new FormData(frm);
+  if(Number(fd.get('amount'))>available+0.009)return toast('El gasto supera tu saldo disponible.','error');
+  button.disabled=true;button.textContent='Guardando…';
+  try{await api('/api/expenses',{method:'POST',body:fd});toast('Gasto registrado y descontado de tus fondos.');await renderCheckerExpenses(root);}
+  catch(err){toast(err.message,'error');button.disabled=false;button.textContent='− Guardar gasto';}
+ });
+}
 async function renderExpenses(root, preferredResponsibleId=''){
+  if(state.user.role==='checador')return renderCheckerExpenses(root);
+  const checkerFunds=state.user.role==='responsable'?await api('/api/checker-funds'):null;
   const preservedResponsible=String(preferredResponsibleId||state.expenseFilterResponsibleId||$('#expenseResponsible')?.value||'');
   state.expenses=await api('/api/expenses');
   const canViewAll=state.user.role==='admin'||state.user.can_view_all_expenses===true;
@@ -510,6 +553,26 @@ async function renderExpenses(root, preferredResponsibleId=''){
     $('#expenseRows').innerHTML=rows.length?rows.map(e=>`<tr>${canViewAll?`<td>${esc(e.responsible_name)}</td>`:''}<td>${esc(e.expense_date)}</td><td><span class="movement-pill ${e.movement_type==='INGRESO'?'income':'egress'}">${e.movement_type==='INGRESO'?'＋ INGRESO':'− GASTO'}</span></td><td>${esc(e.project||'—')}</td><td>${esc(e.category)}</td><td>${esc(e.description)}</td><td><b class="${e.movement_type==='INGRESO'?'income-text':'egress-text'}">${e.movement_type==='INGRESO'?'+':'−'}${money(e.amount)}</b></td><td>${e.receipt_url?`<a class="receipt-link" href="${e.receipt_url}" target="_blank" rel="noopener">Ver archivo ↗</a>`:'—'}</td>${(isAdmin||state.user.role==='responsable')?`<td><button class="btn small danger" data-delete-expense="${e.id}">Eliminar</button></td>`:''}</tr>`).join(''):emptyRow(canViewAll?9:8,'No hay movimientos en esta semana.');
     $$('[data-delete-expense]').forEach(b=>b.addEventListener('click',async()=>{const id=Number(b.dataset.deleteExpense);if(!confirm('¿Enviar este movimiento a Eliminados? Podrás restaurarlo durante 7 días.'))return;const reason=prompt('Motivo (opcional):','');if(reason===null)return;try{await api(`/api/expenses/${id}`,{method:'DELETE',body:JSON.stringify({reason})});toast('Movimiento enviado a Eliminados; el saldo se recalculó.');await renderExpenses(root,state.expenseFilterResponsibleId);}catch(e){toast(e.message,'error');}}));
   };
+  if(checkerFunds){
+    const recipient=$('#checkerFundRecipient'),project=$('#checkerFundProject');
+    const updateProjects=()=>{
+      if(!recipient||!project)return;
+      const checker=checkerFunds.checkers.find(x=>String(x.id)===recipient.value);
+      const list=checker?.projects||[];
+      project.innerHTML=list.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('')||'<option value="">Sin proyectos asignados</option>';
+    };
+    recipient?.addEventListener('change',updateProjects);updateProjects();
+    $('#checkerFundTransferForm')?.addEventListener('submit',async e=>{
+      e.preventDefault();const form=e.currentTarget,button=form.querySelector('button[type=submit]'),fd=new FormData(form);
+      button.disabled=true;button.textContent='Enviando…';
+      try{
+        await api('/api/checker-funds/transfers',{method:'POST',body:JSON.stringify(Object.fromEntries(fd.entries()))});
+        toast('Fondos entregados. El checador recibirá un aviso en PERSONAL CÓBANO.');
+        await renderExpenses(root,state.expenseFilterResponsibleId);
+      }catch(err){toast(err.message,'error');button.disabled=false;button.textContent='＋ Entregar fondos';}
+    });
+  }
+    if(checkerFunds)root.insertAdjacentHTML('afterbegin',renderResponsibleCheckerFunds(checkerFunds));
   $('#expenseResponsible')?.addEventListener('change',()=>{state.expenseFilterResponsibleId=$('#expenseResponsible').value||'';const entry=$('#expenseEntryResponsible');if(entry)entry.value=state.expenseFilterResponsibleId;draw();});$('#expenseEntryResponsible')?.addEventListener('change',()=>{if(isAdmin){state.expenseFilterResponsibleId=$('#expenseEntryResponsible').value||'';if($('#expenseResponsible'))$('#expenseResponsible').value=state.expenseFilterResponsibleId;draw();}});$('#expenseSearch').addEventListener('input',()=>{state.expenseSearchText=$('#expenseSearch').value;draw();});
   $$('[data-expense-type]').forEach(b=>b.addEventListener('click',()=>{activeType=b.dataset.expenseType;state.expenseMovementType=activeType;$$('[data-expense-type]').forEach(x=>x.classList.toggle('active',x===b));draw();}));
   $('#printExpenses').addEventListener('click',()=>window.print());
