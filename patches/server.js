@@ -1654,24 +1654,30 @@ app.get('/api/dashboard', auth, asyncRoute(async (req, res) => {
       WHERE upa.user_id=$1 AND a.deleted_at IS NULL AND a.attendance_date=$2::date AND a.status IN ('ASISTENCIA','RETARDO')`,[req.user.id,today])).rows[0].c);
   }
   const alertsRole=['admin','personal_admin'].includes(req.user.role);
+  const checkerFundsRole=req.user.role==='checador'&&!!req.user.can_register_expenses;
   let negativeBalanceAlerts=[];
   if(alertsRole) negativeBalanceAlerts=await syncNegativeBalanceNotifications(null);
   let notifications=[];
   if(alertsRole){
     notifications=(await pool.query(`SELECT id,type,title,message,entity,entity_id,created_at,read_at FROM notifications WHERE user_id=$1 AND resolved_at IS NULL ORDER BY created_at DESC LIMIT 12`,[req.user.id])).rows.map(x=>({...x,id:Number(x.id)}));
+  }else if(checkerFundsRole){
+    notifications=(await pool.query(`SELECT id,type,title,message,entity,entity_id,created_at,read_at FROM notifications WHERE user_id=$1 AND type='FONDO_RECIBIDO' AND resolved_at IS NULL ORDER BY created_at DESC LIMIT 12`,[req.user.id])).rows.map(x=>({...x,id:Number(x.id)}));
   }
   const unreadNotifications=notifications.filter(x=>!x.read_at).length;
   // The non-alert dashboard may show financial facts only within the user's own authorized scope.
   let expenseSummary=null;
-  if(req.user.role==='responsable'||(req.user.role==='consulta'&&canViewAllExpenses(req.user))){
-    const args=[];let where='';
-    if(req.user.role==='responsable'){args.push(req.user.id);where='WHERE responsible_user_id=$1';}
-    const sums=(await pool.query(`SELECT COALESCE(SUM(CASE WHEN movement_type='INGRESO' THEN amount ELSE 0 END),0)::numeric AS income,
-      COALESCE(SUM(CASE WHEN movement_type='EGRESO' THEN amount ELSE 0 END),0)::numeric AS egress,
-      COALESCE(SUM(CASE WHEN movement_type='INGRESO' THEN amount ELSE -amount END),0)::numeric AS balance FROM expenses ${where ? `${where} AND deleted_at IS NULL` : 'WHERE deleted_at IS NULL'}`,args)).rows[0];
+  if(req.user.role==='responsable'){
+    const sums=(await pool.query("SELECT COALESCE(SUM(CASE WHEN movement_type='INGRESO' THEN amount ELSE 0 END),0)::numeric AS income,COALESCE(SUM(CASE WHEN movement_type='EGRESO' AND checker_user_id IS NULL THEN amount ELSE 0 END),0)::numeric AS direct_egress FROM expenses WHERE responsible_user_id=$1 AND deleted_at IS NULL",[req.user.id])).rows[0];
+    const assigned=Number((await pool.query('SELECT COALESCE(SUM(amount),0) AS n FROM checker_fund_transfers WHERE responsible_user_id=$1',[req.user.id])).rows[0].n);
+    expenseSummary={income:Number(sums.income),egress:Number(sums.direct_egress)+assigned,balance:Number(sums.income)-Number(sums.direct_egress)-assigned};
+  }else if(req.user.role==='checador'&&checkerFundsRole){
+    const sums=(await pool.query("SELECT COALESCE((SELECT SUM(amount) FROM checker_fund_transfers WHERE checker_user_id=$1),0)::numeric AS income,COALESCE((SELECT SUM(amount) FROM expenses WHERE checker_user_id=$1 AND deleted_at IS NULL),0)::numeric AS egress",[req.user.id])).rows[0];
+    expenseSummary={income:Number(sums.income),egress:Number(sums.egress),balance:Number(sums.income)-Number(sums.egress)};
+  }else if(req.user.role==='consulta'&&canViewAllExpenses(req.user)){
+    const sums=(await pool.query("SELECT COALESCE(SUM(CASE WHEN movement_type='INGRESO' THEN amount ELSE 0 END),0)::numeric AS income,COALESCE(SUM(CASE WHEN movement_type='EGRESO' THEN amount ELSE 0 END),0)::numeric AS egress,COALESCE(SUM(CASE WHEN movement_type='INGRESO' THEN amount ELSE -amount END),0)::numeric AS balance FROM expenses WHERE deleted_at IS NULL")).rows[0];
     expenseSummary={income:Number(sums.income),egress:Number(sums.egress),balance:Number(sums.balance)};
   }
-  res.json({ peopleCount, attendanceToday, notifications, unreadNotifications, negativeBalanceAlerts, expenseSummary, canSeeAlerts:alertsRole });
+  res.json({ peopleCount, attendanceToday, notifications, unreadNotifications, negativeBalanceAlerts, expenseSummary, canSeeAlerts:alertsRole, canSeeCheckerFunds:checkerFundsRole });
 }));
 app.get('/api/dashboard/active-personnel', auth, only('admin','personal_admin','responsable'), asyncRoute(async(req,res)=>{
   const today=mexicoTodayISO(),args=[today];
