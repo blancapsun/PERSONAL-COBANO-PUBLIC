@@ -869,7 +869,7 @@ async function renderReports(root){
   <div class="grid two-col"><div class="panel"><div class="panel-head"><div><h3>Distribución de estatus</h3><p>Proporción del periodo seleccionado</p></div></div><div class="chart-wrap"><canvas id="statusChart"></canvas></div></div><div class="panel"><div class="panel-head"><div><h3>Resumen por estatus</h3><p>Cantidad registrada por código</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Símbolo</th><th>Estatus</th><th>Registros</th></tr></thead><tbody id="reportStatusRows"></tbody></table></div></div></div>`;
   const bounds=()=>{
     const m=$('#reportMonth').value;
-    if(!/^\\d{4}-\\d{2}$/.test(m))throw new Error('Selecciona un mes válido.');
+    if(!/^\d{4}-\d{2}$/.test(m))throw new Error('Selecciona un mes válido.');
     const [y,mo]=m.split('-').map(Number),last=new Date(Date.UTC(y,mo,0,12)).getUTCDate(),period=$('#reportPeriod').value;
     const from=period==='q2'?`${m}-16`:`${m}-01`,to=period==='q1'?`${m}-15`:`${m}-${String(last).padStart(2,'0')}`;
     return {from,to};
