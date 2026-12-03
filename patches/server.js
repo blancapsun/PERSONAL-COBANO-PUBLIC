@@ -1799,7 +1799,7 @@ app.post('/api/notifications/read-all', auth, only('admin','personal_admin'), as
 }));
 
 // Excel export: filtered to the current user's permitted scope. Temporary files live only in /tmp.
-app.get('/api/reports/export.xlsx', auth, only('admin', 'personal_admin', 'responsable'), asyncRoute(async (req, res) => {
+app.get('/api/reports/export.xlsx', auth, only('admin', 'personal_admin', 'jefe', 'responsable'), asyncRoute(async (req, res) => {
   const month = String(req.query.month || new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(new Date()).slice(0, 7));
   const period = String(req.query.period || 'month');
   if (!/^\d{4}-\d{2}$/.test(month) || !['month', 'q1', 'q2'].includes(period)) return res.status(400).json({ error: 'Mes o periodo inválido.' });
@@ -1812,15 +1812,21 @@ app.get('/api/reports/export.xlsx', auth, only('admin', 'personal_admin', 'respo
   const dateTo = `${month}-${String(endDay).padStart(2, '0')}`;
   let peopleSql = `SELECT p.id,p.name,p.project,p.responsible_user_id,p.active,p.terminated_on,u.name AS responsible_name FROM personnel p JOIN users u ON u.id=p.responsible_user_id WHERE p.deleted_at IS NULL AND (p.active=TRUE OR p.terminated_on BETWEEN $1 AND $2)`;
   const pArgs = [dateFrom,dateTo];
-  if (req.user.role === 'responsable') { pArgs.push(req.user.id); peopleSql += ' AND p.responsible_user_id=$3'; }
+  if (req.user.role === 'responsable') { pArgs.push(req.user.id); peopleSql += ` AND p.responsible_user_id=${pArgs.length}`; }
+  else if(req.query.responsible_user_id){const rid=Number(req.query.responsible_user_id);if(!Number.isInteger(rid)||rid<=0)return res.status(400).json({error:'Responsable inválido.'});pArgs.push(rid);peopleSql+=` AND p.responsible_user_id=${pArgs.length}`;}
+  if(req.query.project){pArgs.push(String(req.query.project));peopleSql+=` AND p.project=${pArgs.length}`;}
   const people = (await pool.query(peopleSql + ' ORDER BY p.name', pArgs)).rows.map(p => ({ ...p, id: Number(p.id), responsible_user_id: Number(p.responsible_user_id), terminated_on:p.terminated_on?String(p.terminated_on).slice(0,10):null }));
   const aArgs = [dateFrom, dateTo];
   let attSql = 'SELECT a.personnel_id,a.attendance_date,a.entry_time,a.status,a.project FROM attendance a JOIN personnel p ON p.id=a.personnel_id WHERE a.deleted_at IS NULL AND p.deleted_at IS NULL AND a.attendance_date >= $1 AND a.attendance_date <= $2';
-  if (req.user.role === 'responsable') { aArgs.push(req.user.id); attSql += ' AND a.personnel_id IN (SELECT id FROM personnel WHERE responsible_user_id=$3)'; }
+  if (req.user.role === 'responsable') { aArgs.push(req.user.id); attSql += ` AND p.responsible_user_id=${aArgs.length}`; }
+  else if(req.query.responsible_user_id){aArgs.push(Number(req.query.responsible_user_id));attSql+=` AND p.responsible_user_id=${aArgs.length}`;}
+  if(req.query.project){aArgs.push(String(req.query.project));attSql+=` AND p.project=${aArgs.length}`;}
   const records = (await pool.query(attSql + ' ORDER BY a.attendance_date', aArgs)).rows.map(a => ({ ...a, personnel_id: Number(a.personnel_id), attendance_date: String(a.attendance_date).slice(0, 10), entry_time: a.entry_time ? String(a.entry_time).slice(0, 5) : null }));
   const perArgs=[dateFrom,dateTo];
   let periodSql=`SELECT sp.personnel_id,sp.status,sp.start_date,sp.end_date FROM personnel_status_periods sp WHERE sp.end_date >= $1 AND sp.start_date <= $2`;
-  if(req.user.role==='responsable'){perArgs.push(req.user.id);periodSql+=` AND EXISTS(SELECT 1 FROM personnel p WHERE p.id=sp.personnel_id AND p.responsible_user_id=$3)`;}
+  if(req.user.role==='responsable'){perArgs.push(req.user.id);periodSql+=` AND EXISTS(SELECT 1 FROM personnel p WHERE p.id=sp.personnel_id AND p.responsible_user_id=${perArgs.length})`;}
+  else if(req.query.responsible_user_id){perArgs.push(Number(req.query.responsible_user_id));periodSql+=` AND EXISTS(SELECT 1 FROM personnel p WHERE p.id=sp.personnel_id AND p.responsible_user_id=${perArgs.length})`;}
+  if(req.query.project){perArgs.push(String(req.query.project));periodSql+=` AND EXISTS(SELECT 1 FROM personnel p WHERE p.id=sp.personnel_id AND p.project=${perArgs.length})`;}
   const periods=(await pool.query(periodSql,perArgs)).rows.map(x=>({...x,personnel_id:Number(x.personnel_id),start_date:String(x.start_date).slice(0,10),end_date:String(x.end_date).slice(0,10)}));
   const input = JSON.stringify({ month, period, people, records, periods });
   const script = path.join(__dirname, 'scripts', 'export_excel.py');
