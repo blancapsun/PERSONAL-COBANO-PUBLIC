@@ -226,10 +226,19 @@ async function createNotification(userId, type, title, message, entity = null, e
  if(!previous||(!previous.resolved_at&&!previous.resolved_by))await sendPushToUser(Number(userId));
 }
 async function notifyAdmins(type, title, message, entity = null, entityId = null, dedupeBase = null) {
-  const admins = (await pool.query("SELECT id FROM users WHERE role IN ('admin','personal_admin','jefe') AND active=TRUE AND deleted_at IS NULL")).rows;
+  const admins = (await pool.query("SELECT id,role FROM users WHERE role IN ('admin','personal_admin','jefe') AND active=TRUE AND deleted_at IS NULL")).rows;
   for (const admin of admins) {
     const suffix = dedupeBase ? `${dedupeBase}:admin:${admin.id}` : null;
-    await createNotification(Number(admin.id), type, title, message, entity, entityId, suffix);
+    let visibleTitle=title,visibleMessage=message;
+    // Jefe receives the operational alert but not the checador's name, role, or account identifier.
+    if(admin.role==='jefe'&&type==='GASTO_CHECADOR'){
+      visibleTitle='Nuevo gasto registrado';
+      visibleMessage='Se registró un gasto de ' + (String(message).match(/\$[0-9,.]+/)?.[0]||'un importe no especificado') + ' en un proyecto. El movimiento está disponible en Finanzas bajo el responsable correspondiente.';
+    }else if(admin.role==='jefe'&&type==='FONDO_ENTREGADO_CHECADOR'){
+      visibleTitle='Nueva asignación de fondos';
+      visibleMessage='Se registró una asignación de fondos para un proyecto. Consulta el movimiento en Finanzas del responsable correspondiente.';
+    }
+    await createNotification(Number(admin.id), type, visibleTitle, visibleMessage, entity, entityId, suffix);
   }
 }
 async function syncNegativeBalanceNotifications(responsibleId = null) {
@@ -1166,7 +1175,7 @@ app.get('/api/personnel/:id/documents/:type',auth,only('admin','personal_admin',
   res.send(file.buffer);
 }));
 // Daily personnel overview combines attendance, scheduled leave, project assignment and same-day termination.
-app.get('/api/checker/roster', auth, only('admin','personal_admin','jefe','responsable','checador'), asyncRoute(async(req,res)=>{
+app.get('/api/checker/roster', auth, only('admin','personal_admin','responsable','checador'), asyncRoute(async(req,res)=>{
   const project=String(req.query.project||'').trim();
   const date=String(req.query.date||mexicoTodayISO());
   if(!project)return res.status(400).json({error:'Selecciona un proyecto.'});
@@ -1554,7 +1563,7 @@ async function listExpenseMovements(user, filters = {}) {
       expense_date:String(x.expense_date).slice(0,10),movement_type:x.movement_type||'EGRESO',
       receipt_url:x.receipt_path?'/api/receipts/'+x.id:null};
     // The Jefe sees the complete expense entry under its responsible, never the checker's identity.
-    if(user.role==='jefe'){delete row.checker_user_id;delete row.checker_name;}
+    if(user.role==='jefe'){delete row.checker_user_id;delete row.checker_name;row.receipt_path=x.receipt_path?'COMPROBANTE':null;}
     return row;
   });
 }
@@ -1611,7 +1620,7 @@ app.post('/api/expenses',auth,only('admin','jefe','responsable','checador'),uplo
       const available=await responsibleAvailableBalance(client,responsibleId);
       if(amount>available+0.009)throw Object.assign(new Error('El saldo disponible del responsable es de $'+Math.max(0,available).toFixed(2)+'. No puedes gastar dinero ya entregado a checadores.'),{status:409});
     }
-    if(req.file)receiptKey=await uploadObject(req.file,isChecker?'checker-'+req.user.id:movementType.toLowerCase()+'-'+responsibleId);
+    if(req.file)receiptKey=await uploadObject(req.file,isChecker?'gasto-compartido':movementType.toLowerCase()+'-'+responsibleId);
     const row=(await client.query("INSERT INTO expenses(responsible_user_id,project,expense_date,category,description,amount,payment_method,notes,receipt_path,movement_type,created_by_user_id,checker_user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id",[responsibleId,project,b.expense_date,b.category,String(b.description).trim(),amount,b.payment_method||'',b.notes||'',receiptKey,movementType,req.user.id,isChecker?req.user.id:null])).rows[0];
     await client.query('COMMIT');
     await audit(req.user.id,isChecker?'GASTO_REGISTRADO_POR_CHECADOR':(movementType==='INGRESO'?'REGISTRAR_INGRESO':'REGISTRAR_EGRESO'),'expenses',row.id,'responsable='+responsibleId+'; checador='+(isChecker?req.user.id:'no')+'; monto='+amount);
