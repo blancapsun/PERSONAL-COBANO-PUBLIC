@@ -766,7 +766,7 @@ async function renderUsers(root){
   $('#userForm').addEventListener('submit',async e=>{
     e.preventDefault();const form=e.currentTarget,fd=new FormData(form),obj=Object.fromEntries(fd.entries());obj.role=roleSelect.value;
     if(obj.role==='responsable'){obj.project_names=[...responsibleProjects];if(!obj.project_names.length)return toast('Agrega al menos un proyecto para este responsable.','error');}
-    if(obj.role==='checador'){obj.project_names=fd.getAll('project_names');if(isAdmin)obj.checker_owner_id=$('#checkerOwner').value;if(!obj.project_names.length)return toast('Selecciona al menos un proyecto para el checador.','error');}
+    if(obj.role==='checador'){obj.project_names=fd.getAll('project_names');if(isAdmin){obj.checker_owner_id=$('#checkerOwner').value;obj.can_register_expenses=fd.has('can_register_expenses');}if(!obj.project_names.length)return toast('Selecciona al menos un proyecto para el checador.','error');}
     if(isAdmin){obj.can_view_all_expenses=fd.has('can_view_all_expenses');obj.can_download_receipts=fd.has('can_download_receipts');}
     const button=form.querySelector('button[type=submit]');button.disabled=true;button.textContent='Creando…';
     try{await api('/api/users',{method:'POST',body:JSON.stringify(obj)});toast(obj.role==='responsable'?'Responsable creado con sus proyectos asignados.':obj.role==='checador'?'Cuenta de checador creada con sus proyectos autorizados.':'Usuario creado.');await renderUsers(root);}
