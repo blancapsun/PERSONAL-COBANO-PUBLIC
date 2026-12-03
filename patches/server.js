@@ -1454,28 +1454,55 @@ async function listExpenseMovements(user, filters = {}) {
   }else if(!canViewAllExpenses(user)){
     args.push(user.id);sql+=' AND e.responsible_user_id=$'+args.length;
   }else if(filters.responsible_user_id){
-    const rid=Number(filters.responsible_user_id);if(!Number.isInteger(rid)||rid<=0)throw new Error('Responsable inválido.');
+    const rid=Number(filters.responsible_user_id);
+    if(!Number.isInteger(rid)||rid<=0)throw new Error('Responsable inválido.');
+    if(user.role==='jefe'){
+      const permitted=(await pool.query("SELECT id FROM users WHERE id=$1 AND role IN ('responsable','jefe') AND active=TRUE AND deleted_at IS NULL",[rid])).rows[0];
+      if(!permitted)throw Object.assign(new Error('Solo puedes filtrar gastos por responsable o jefe.'),{status:403});
+    }
     args.push(rid);sql+=' AND e.responsible_user_id=$'+args.length;
+  }
+  if(filters.project){
+    const project=String(filters.project).trim();
+    if(project.length>120)throw new Error('Proyecto inválido.');
+    args.push(project);sql+=' AND e.project=$'+args.length;
   }
   if(filters.from){args.push(filters.from);sql+=' AND e.expense_date >= $'+args.length;}
   if(filters.to){args.push(filters.to);sql+=' AND e.expense_date <= $'+args.length;}
   if(filters.movement_type&&['INGRESO','EGRESO'].includes(filters.movement_type)){args.push(filters.movement_type);sql+=' AND e.movement_type=$'+args.length;}
   sql+=' ORDER BY e.expense_date DESC,e.id DESC';
   const r=await pool.query(sql,args);
-  return r.rows.map(x=>({...x,id:Number(x.id),responsible_user_id:Number(x.responsible_user_id),amount:Number(x.amount),checker_user_id:x.checker_user_id==null?null:Number(x.checker_user_id),expense_date:String(x.expense_date).slice(0,10),movement_type:x.movement_type||'EGRESO',receipt_url:x.receipt_path?'/api/receipts/'+x.id:null}));
+  return r.rows.map(x=>{
+    const row={...x,id:Number(x.id),responsible_user_id:Number(x.responsible_user_id),amount:Number(x.amount),
+      checker_user_id:x.checker_user_id==null?null:Number(x.checker_user_id),
+      expense_date:String(x.expense_date).slice(0,10),movement_type:x.movement_type||'EGRESO',
+      receipt_url:x.receipt_path?'/api/receipts/'+x.id:null};
+    // The Jefe sees the complete expense entry under its responsible, never the checker's identity.
+    if(user.role==='jefe'){delete row.checker_user_id;delete row.checker_name;}
+    return row;
+  });
 }
+
+app.get('/api/finance/filters',auth,only('admin','jefe'),asyncRoute(async(req,res)=>{
+  const responsibles=(await pool.query("SELECT id,name,role FROM users WHERE role IN ('responsable','jefe') AND active=TRUE AND deleted_at IS NULL ORDER BY CASE WHEN role='responsable' THEN 0 ELSE 1 END,name")).rows
+    .map(x=>({id:Number(x.id),name:x.name,role:x.role}));
+  const projects=(await pool.query("SELECT DISTINCT project_name AS project FROM responsible_projects WHERE active=TRUE ORDER BY project_name")).rows.map(x=>x.project);
+  res.json({responsibles,projects});
+}));
+
 app.get('/api/expenses', auth, asyncRoute(async (req, res) => {
   const rows = await listExpenseMovements(req.user, {
-    from: req.query.from, to: req.query.to,
-    responsible_user_id: req.query.responsible_user_id,
-    movement_type: req.query.movement_type
+    from:req.query.from,to:req.query.to,
+    responsible_user_id:req.query.responsible_user_id,
+    project:req.query.project,
+    movement_type:req.query.movement_type
   });
   res.json(rows);
 }));
-app.post('/api/expenses',auth,only('admin','responsable','checador'),upload.single('receipt'),asyncRoute(async(req,res)=>{
-  const b=req.body||{},isChecker=req.user.role==='checador';
+app.post('/api/expenses',auth,only('admin','jefe','responsable','checador'),upload.single('receipt'),asyncRoute(async(req,res)=>{
+  const b=req.body||{},isChecker=req.user.role==='checador',isChief=req.user.role==='jefe';
   if(isChecker&&!req.user.can_register_expenses)return res.status(403).json({error:'El administrador no ha autorizado los gastos.'});
-  const amount=Number(b.amount),movementType=isChecker?'EGRESO':String(b.movement_type||'EGRESO').toUpperCase();
+  const amount=Number(b.amount),movementType=(isChecker||isChief)?'EGRESO':String(b.movement_type||'EGRESO').toUpperCase();
   if(!['INGRESO','EGRESO'].includes(movementType))return res.status(400).json({error:'Tipo de movimiento inválido.'});
   if(!b.expense_date||!b.category||!b.description||!Number.isFinite(amount)||amount<=0)return res.status(400).json({error:'Completa fecha, categoría, descripción e importe mayor que cero.'});
   let responsibleId=Number(req.user.id);
@@ -1484,13 +1511,17 @@ app.post('/api/expenses',auth,only('admin','responsable','checador'),upload.sing
     responsibleId=Number(b.responsible_user_id);const target=(await pool.query('SELECT id,role,active FROM users WHERE id=$1',[responsibleId])).rows[0];
     if(!target||!target.active||target.role!=='responsable')return res.status(400).json({error:'Selecciona un responsable activo.'});
   }
-  const project=String(b.project||'').trim();if(!project)return res.status(400).json({error:'Selecciona un proyecto asignado a tu cuenta.'});
+  const project=String(b.project||'').trim();
+  if(!project&&!isChief)return res.status(400).json({error:'Selecciona un proyecto asignado a tu cuenta.'});
   if(isChecker){
     const ok=(await pool.query('SELECT 1 FROM user_project_assignments WHERE user_id=$1 AND responsible_user_id=$2 AND project_name=$3',[req.user.id,responsibleId,project])).rows[0];
     if(!ok)return res.status(400).json({error:'El proyecto no está autorizado para este checador.'});
-  }else{
+  }else if(!isChief){
     const ok=(await pool.query('SELECT 1 FROM responsible_projects WHERE responsible_user_id=$1 AND project_name=$2 AND active=TRUE',[responsibleId,project])).rows[0];
     if(!ok)return res.status(400).json({error:'Ese proyecto no está asignado al responsable seleccionado.'});
+  }else if(project){
+    const ok=(await pool.query('SELECT 1 FROM responsible_projects WHERE active=TRUE AND project_name=$1 LIMIT 1',[project])).rows[0];
+    if(!ok)return res.status(400).json({error:'Selecciona un proyecto existente o deja el gasto sin proyecto.'});
   }
   const client=await pool.connect();let receiptKey=null;
   try{
