@@ -316,14 +316,19 @@ async function uploadObject(file, prefix) {
   }
   return key;
 }
-async function deleteObject(key) {
+async function deleteObject(key, options = {}) {
   if (!key) return;
   const response = await fetch(`${SUPABASE_URL}/storage/v1/object/${encodeURIComponent(STORAGE_BUCKET)}`, {
     method: 'DELETE',
     headers: supabaseHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ prefixes: [key] })
   });
-  if (!response.ok && response.status !== 404) console.error('No se pudo eliminar el archivo remoto:', await response.text().catch(() => ''));
+  if (!response.ok && response.status !== 404) {
+    const detail=await response.text().catch(() => '');
+    const error=new Error(`No se pudo eliminar el archivo remoto (${response.status}): ${detail.slice(0,200)}`);
+    if(options.strict)throw error;
+    console.error(error.message);
+  }
 }
 async function getObject(key) {
   const safe = String(key).split('/').map(encodeURIComponent).join('/');
@@ -1887,6 +1892,12 @@ app.get('/api/reports/export.xlsx', auth, only('admin', 'personal_admin', 'jefe'
   const month = String(req.query.month || new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(new Date()).slice(0, 7));
   const period = String(req.query.period || 'month');
   if (!/^\d{4}-\d{2}$/.test(month) || !['month', 'q1', 'q2'].includes(period)) return res.status(400).json({ error: 'Mes o periodo inválido.' });
+  if(req.user.role==='jefe'&&req.query.responsible_user_id){
+    const rid=Number(req.query.responsible_user_id);
+    if(!Number.isInteger(rid)||rid<=0)return res.status(400).json({error:'Responsable inválido.'});
+    const allowed=(await pool.query("SELECT id FROM users WHERE id=$1 AND role='responsable' AND active=TRUE AND deleted_at IS NULL",[rid])).rows[0];
+    if(!allowed)return res.status(403).json({error:'El filtro debe corresponder a un responsable activo.'});
+  }
   const [yyyy, mm] = month.split('-').map(Number);
   if (mm < 1 || mm > 12) return res.status(400).json({ error: 'Mes inválido.' });
   const lastDay = new Date(yyyy, mm, 0).getDate();
@@ -2084,7 +2095,7 @@ app.post('/api/admin/reset',auth,only('admin'),asyncRoute(async(req,res)=>{
     if(e.status)return res.status(e.status).json({error:e.message});
     throw e;
   }finally{client.release();}
-  const cleanup=await Promise.allSettled([...new Set(paths)].map(key=>deleteObject(key)));
+  const cleanup=await Promise.allSettled([...new Set(paths)].map(key=>deleteObject(key,{strict:true})));
   const storageErrors=cleanup.filter(x=>x.status==='rejected').length;
   await audit(adminId,'REINICIO_TOTAL','system',null,'Datos operativos eliminados; cuenta principal conservada.');
   res.json({ok:true,counts,storage_files_removed:cleanup.length-storageErrors,storage_cleanup_errors:storageErrors,kept_admin:true});
