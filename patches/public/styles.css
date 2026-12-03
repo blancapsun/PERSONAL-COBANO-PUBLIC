@@ -205,3 +205,22 @@
 .permission-inline{display:inline-flex;align-items:center;gap:7px;font-size:11px;font-weight:650;color:var(--text)}
 #checkerFundsManager .stats-grid{grid-template-columns:repeat(4,minmax(0,1fr));margin:12px 0}
 @media(max-width:760px){#checkerFundsManager .stats-grid{grid-template-columns:1fr 1fr}.permission-inline{white-space:normal}}
+
+
+/* Expediente privado de Personal */
+.document-list{display:grid;gap:10px;margin:16px 0}
+.document-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:#fff}
+.document-info{display:grid;gap:4px;min-width:170px}
+.document-info b{color:var(--text);font-size:13px}
+.document-info small{color:var(--muted);font-size:11px}
+.document-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.document-file{max-width:210px;width:100%;font-size:11px;color:var(--muted)}
+.reset-panel{border:1px solid #e5c7c7}
+.reset-panel .field-hint{display:block;line-height:1.5}
+#systemResetPhrase{width:100%;margin-top:8px;border:1px solid #dce4ed;border-radius:10px;padding:11px 12px}
+@media(max-width:700px){
+  .document-row{align-items:stretch;flex-direction:column}
+  .document-actions{justify-content:flex-start}
+  .document-file{max-width:100%}
+  .reset-panel .panel-head{align-items:flex-start;flex-direction:column}
+}

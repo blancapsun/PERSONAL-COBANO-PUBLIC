@@ -1,20 +1,20 @@
 const $ = (s, root=document) => root.querySelector(s);
 const $$ = (s, root=document) => [...root.querySelectorAll(s)];
-const state = { user:null, view:'dashboard', viewStack:[], personnel:[], attendance:[], expenses:[], users:[], charts:[], cameraStream:null, cameraMode:null, cameraPersonnelId:null, cameraProject:null, cameraCloseTimer:null, syncTimer:null, expenseFilterResponsibleId:'', expenseMovementType:'TODOS', expenseSearchText:'', personnelLayout:'list', renderingView:false, queuedViewRender:false };
+const state = { user:null, view:'dashboard', viewStack:[], personnel:[], attendance:[], expenses:[], users:[], charts:[], cameraStream:null, cameraMode:null, cameraPersonnelId:null, cameraProject:null, cameraCloseTimer:null, syncTimer:null, expenseFilterResponsibleId:'', expenseFilterProject:'', expenseMovementType:'TODOS', expenseSearchText:'', personnelLayout:'list', renderingView:false, queuedViewRender:false };
 const STATUS = {
   ASISTENCIA:{symbol:'✓',label:'Asistencia',cls:'asistencia'}, FALTA:{symbol:'✕',label:'Falta',cls:'falta'}, RETARDO:{symbol:'R',label:'Retardo',cls:'retardo'},
   PERMISO:{symbol:'P',label:'Permiso',cls:'permiso'}, INCAPACIDAD:{symbol:'I',label:'Incapacidad',cls:'incapacidad'}, DESCANSO:{symbol:'D',label:'Descanso',cls:'descanso'}, VACACIONES:{symbol:'V',label:'Vacaciones',cls:'vacaciones'},
   PENDIENTE:{symbol:'…',label:'Pendiente de asistencia',cls:'pendiente'}, OTRO_PROYECTO:{symbol:'↗',label:'En otro proyecto',cls:'otro-proyecto'}, BAJA:{symbol:'B',label:'Baja del proyecto',cls:'baja'}, FUTURO:{symbol:'—',label:'Fuera del periodo laboral',cls:'future'}
 };
 const ATTENDANCE_INPUT_STATUSES=['ASISTENCIA','FALTA','RETARDO','PERMISO'];
-const ROLE_LABEL = {admin:'Administrador principal',personal_admin:'Administrador de personal',responsable:'Responsable',consulta:'Consulta autorizada',checador:'Checador'};
+const ROLE_LABEL = {admin:'Administrador general',personal_admin:'Administrador de personal',jefe:'Jefe',responsable:'Responsable',consulta:'Consulta autorizada',checador:'Checador'};
 const NAV = [
-  {id:'dashboard',label:'Panel general',icon:'▦',roles:['admin','personal_admin','responsable','consulta','checador']},
-  {id:'personnel',label:'Personal',icon:'♙',roles:['admin','personal_admin','responsable']},
+  {id:'dashboard',label:'Panel general',icon:'▦',roles:['admin','personal_admin','jefe','responsable','consulta','checador']},
+  {id:'personnel',label:'Personal',icon:'♙',roles:['admin','personal_admin','jefe','responsable']},
   {id:'checker',label:'Checador facial',icon:'◎',roles:['admin','personal_admin','responsable','checador']},
-  {id:'attendance',label:'Asistencia',icon:'▤',roles:['admin','personal_admin','responsable']},
-  {id:'expenses',label:'Finanzas',icon:'＄',roles:['admin','responsable','consulta','checador']},
-  {id:'reports',label:'Reportes',icon:'▥',roles:['admin','personal_admin','responsable']},
+  {id:'attendance',label:'Asistencia',icon:'▤',roles:['admin','personal_admin','jefe','responsable']},
+  {id:'expenses',label:'Finanzas',icon:'＄',roles:['admin','jefe','responsable','consulta','checador']},
+  {id:'reports',label:'Reportes',icon:'▥',roles:['admin','personal_admin','jefe','responsable']},
   {id:'users',label:'Usuarios y permisos',icon:'⚙',roles:['admin']},
   {id:'trash',label:'Eliminados',icon:'▣',roles:['admin','personal_admin','responsable']}
 ];
@@ -196,32 +196,95 @@ async function togglePushNotifications(){
 }
 async function renderDashboard(root,quiet=false){
   const d=await api('/api/dashboard');
-  const canSeeAlerts=['admin','personal_admin'].includes(state.user.role);
-  const canSeeCheckerFunds=state.user.role==='checador'&&state.user.can_register_expenses===true;
+  const role=state.user.role;
+  const canSeeAlerts=['admin','personal_admin','jefe'].includes(role);
+  const canSeeResponsibleAnnouncements=role==='responsable';
+  const canSeeCheckerFunds=role==='checador'&&state.user.can_register_expenses===true;
+  const canSendAnnouncements=['admin','jefe'].includes(role);
+  const canResetSystem=role==='admin';
   const negativeAlerts=canSeeAlerts?(d.negativeBalanceAlerts||[]):[];
-  const notifications=canSeeAlerts||canSeeCheckerFunds?(d.notifications||[]):[];
-  const negativePanel=negativeAlerts.length?`<div class="panel alert-panel"><div class="panel-head"><div><h3>Se necesita enviar fondos</h3><p>Responsables cuyo saldo acumulado ya es negativo.</p></div><span class="status falta">${negativeAlerts.length} alertas</span></div><div class="notification-list">${negativeAlerts.map(x=>`<div class="notification-item negative"><span class="notification-icon">!</span><div><b>Se necesita enviar dinero a ${esc(x.responsible_name)}</b><p>Saldo negativo: <strong>${money(Math.abs(x.balance))}</strong>. Revisa sus gastos y registra el depósito cuando se entregue.</p></div></div>`).join('')}</div></div>`:'';
-  const notificationPanel=canSeeAlerts?`<div class="panel"><div class="panel-head"><div><h3>Avisos y alertas administrativas</h3><p>Solo visibles para Administrador general y Administrador de personal.</p></div><div class="notification-actions"><button type="button" class="btn secondary small" id="pushNotificationsBtn" data-active="false">Activar notificaciones en este dispositivo</button>${d.unreadNotifications?`<button class="btn secondary small" id="readAllNotifications">Marcar todas como leídas (${d.unreadNotifications})</button>`:''}</div></div><div class="notification-list" id="dashboardNotifications">${notifications.length?notifications.map(n=>`<div class="notification-item ${n.type==='SALDO_NEGATIVO'?'negative':''} ${n.read_at?'read':''}"><span class="notification-icon">${n.type==='BAJA_PROYECTO'?'B':n.type==='VACACIONES'?'V':n.type==='DESCANSO'?'D':n.type==='INCAPACIDAD'?'I':n.type==='CAMBIO_PROYECTO'?'↗':n.type==='SALDO_NEGATIVO'?'$':n.type==='ASISTENCIA_CHECADOR'?'✓':'•'}</span><div class="notification-copy"><b>${esc(n.title)}</b><p>${esc(n.message)}</p><small>${esc(new Date(n.created_at).toLocaleString('es-MX'))}</small></div>${!n.read_at?`<button class="btn small secondary" data-read-notification="${n.id}">Marcar leída</button>`:'' }<button class="btn small secondary" data-resolve-notification="${n.id}">Marcar atendida ✓</button></div>`).join(''):'<div class="empty-state">No hay avisos pendientes.</div>'}</div></div>`:'';
-  const checkerFundsNotificationPanel=canSeeCheckerFunds?`<div class="panel"><div class="panel-head"><div><h3>Notificaciones de fondos</h3><p>Tu responsable te avisa aquí cuando te entrega dinero para gastos.</p></div><button class="btn primary small" data-go="expenses">Ver mis fondos</button></div><div class="notification-list">${notifications.length?notifications.map(n=>`<div class="notification-item ${n.read_at?'read':''}"><span class="notification-icon">＄</span><div class="notification-copy"><b>${esc(n.title)}</b><p>${esc(n.message)}</p><small>${esc(new Date(n.created_at).toLocaleString('es-MX'))}</small></div>${!n.read_at?`<button class="btn small secondary" data-read-notification="${n.id}">Marcar leída</button>`:''}</div>`).join(''):'<div class="empty-state">Todavía no tienes entregas de fondos.</div>'}</div></div>`:'';
-  const canOpenPeople=['admin','personal_admin','responsable'].includes(state.user.role);
-  const peopleCard=canOpenPeople?`<button type="button" class="stat-card stat-card-button" id="openActivePersonnel"><span class="stat-icon">♙</span><div class="stat-label">Personal activo</div><div class="stat-value">${d.peopleCount}</div><div class="stat-note">Pulsa para ver trabajadores disponibles por proyecto ↗</div></button>`:(state.user.role==='checador'?statCard('Personal de mis proyectos',d.peopleCount,'Trabajadores en proyectos autorizados','♙'):statCard('Personal','—','No disponible para este perfil','♙'));
-  const expenseSummary=d.expenseSummary?`<div class="grid stats-grid dashboard-finance-summary">${statCard('Ingresos acumulados',money(d.expenseSummary.income),'Fondos recibidos','＋')}${statCard('Gastos acumulados',money(d.expenseSummary.egress),'Egresos registrados','−')}${statCard('Saldo acumulado',money(d.expenseSummary.balance),d.expenseSummary.balance<0?'Saldo negativo: se utilizó dinero propio o falta reponer fondos':'Saldo disponible',d.expenseSummary.balance<0?'!':'$')}</div>`:'';
+  const notifications=canSeeAlerts||canSeeResponsibleAnnouncements||canSeeCheckerFunds?(d.notifications||[]):[];
+  const negativePanel=negativeAlerts.length?'<div class="panel alert-panel"><div class="panel-head"><div><h3>Se necesita enviar fondos</h3><p>Responsables cuyo saldo acumulado ya es negativo.</p></div><span class="status falta">'+negativeAlerts.length+' alertas</span></div><div class="notification-list">'+negativeAlerts.map(x=>'<div class="notification-item negative"><span class="notification-icon">!</span><div><b>Se necesita enviar dinero a '+esc(x.responsible_name)+'</b><p>Saldo negativo: <strong>'+money(Math.abs(x.balance))+'</strong>. Revisa sus gastos y registra el depósito cuando se entregue.</p></div></div>').join('')+'</div></div>':'';
+  const notificationPanel=canSeeAlerts?'<div class="panel"><div class="panel-head"><div><h3>Avisos y alertas administrativas</h3><p>Alertas de operación y avisos generales asignados a tu cuenta.</p></div><div class="notification-actions"><button type="button" class="btn secondary small" id="pushNotificationsBtn" data-active="false">Activar notificaciones en este dispositivo</button>'+(d.unreadNotifications?'<button class="btn secondary small" id="readAllNotifications">Marcar todas como leídas ('+d.unreadNotifications+')</button>':'')+'</div></div><div class="notification-list" id="dashboardNotifications">'+(notifications.length?notifications.map(n=>'<div class="notification-item '+(n.type==='SALDO_NEGATIVO'?'negative':'')+' '+(n.read_at?'read':'')+'"><span class="notification-icon">'+(n.type==='AVISO_GENERAL'?'▣':n.type==='BAJA_PROYECTO'?'B':n.type==='VACACIONES'?'V':n.type==='DESCANSO'?'D':n.type==='INCAPACIDAD'?'I':n.type==='CAMBIO_PROYECTO'?'↗':n.type==='SALDO_NEGATIVO'?'$':n.type==='ASISTENCIA_CHECADOR'?'✓':'•')+'</span><div class="notification-copy"><b>'+esc(n.title)+'</b><p>'+esc(n.message)+'</p><small>'+esc(new Date(n.created_at).toLocaleString('es-MX'))+'</small></div>'+(n.read_at?'':'<button class="btn small secondary" data-read-notification="'+n.id+'">Marcar leída</button>')+'<button class="btn small secondary" data-resolve-notification="'+n.id+'">Marcar atendida ✓</button></div>').join(''):'<div class="empty-state">No hay avisos pendientes.</div>')+'</div></div>':'';
+  const responsibleNoticePanel=canSeeResponsibleAnnouncements?'<div class="panel"><div class="panel-head"><div><h3>Avisos de la empresa</h3><p>Mensajes enviados por el Administrador general o Jefe.</p></div><button type="button" class="btn secondary small" id="pushNotificationsBtn" data-active="false">Activar notificaciones</button></div><div class="notification-list">'+(notifications.length?notifications.map(n=>'<div class="notification-item '+(n.read_at?'read':'')+'"><span class="notification-icon">▣</span><div class="notification-copy"><b>'+esc(n.title)+'</b><p>'+esc(n.message)+'</p><small>'+esc(new Date(n.created_at).toLocaleString('es-MX'))+'</small></div>'+(n.read_at?'':'<button class="btn small secondary" data-read-notification="'+n.id+'">Marcar leída</button>')+'</div>').join(''):'<div class="empty-state">No hay avisos nuevos.</div>')+'</div></div>':'';
+  const checkerFundsNotificationPanel=canSeeCheckerFunds?'<div class="panel"><div class="panel-head"><div><h3>Notificaciones de fondos</h3><p>Tu responsable te avisa aquí cuando te entrega dinero para gastos.</p></div><button class="btn primary small" data-go="expenses">Ver mis fondos</button></div><div class="notification-list">'+(notifications.length?notifications.map(n=>'<div class="notification-item '+(n.read_at?'read':'')+'"><span class="notification-icon">＄</span><div class="notification-copy"><b>'+esc(n.title)+'</b><p>'+esc(n.message)+'</p><small>'+esc(new Date(n.created_at).toLocaleString('es-MX'))+'</small></div>'+(n.read_at?'':'<button class="btn small secondary" data-read-notification="'+n.id+'">Marcar leída</button>')+'</div>').join(''):'<div class="empty-state">Todavía no tienes entregas de fondos.</div>')+'</div></div>':'';
+  const canOpenPeople=['admin','personal_admin','jefe','responsable'].includes(role);
+  const peopleCard=canOpenPeople?'<button type="button" class="stat-card stat-card-button" id="openActivePersonnel"><span class="stat-icon">♙</span><div class="stat-label">Personal activo</div><div class="stat-value">'+d.peopleCount+'</div><div class="stat-note">Pulsa para ver trabajadores disponibles por proyecto ↗</div></button>':(role==='checador'?statCard('Personal de mis proyectos',d.peopleCount,'Trabajadores en proyectos autorizados','♙'):statCard('Personal','—','No disponible para este perfil','♙'));
+  const expenseSummary=d.expenseSummary?'<div class="grid stats-grid dashboard-finance-summary">'+statCard('Ingresos acumulados',money(d.expenseSummary.income),'Ingresos registrados','＋')+statCard('Gastos acumulados',money(d.expenseSummary.egress),'Egresos registrados','−')+statCard('Saldo acumulado',money(d.expenseSummary.balance),d.expenseSummary.balance<0?'Saldo negativo: se utilizó dinero propio o falta reponer fondos':'Saldo disponible',d.expenseSummary.balance<0?'!':'$')+'</div>':'';
+  const announcementPanel=canSendAnnouncements?'<div class="panel"><div class="panel-head"><div><h3>Enviar aviso a todos los responsables</h3><p>El mensaje aparecerá en el Panel general de cada responsable.</p></div></div><form id="announcementForm" class="form-grid"><label class="span-2">Título del aviso<input name="title" maxlength="120" required placeholder="Ej. Aviso de operación semanal"/></label><label class="span-2">Mensaje<textarea name="message" rows="3" maxlength="1800" required placeholder="Escribe la información que deben recibir todos los responsables."></textarea></label><div class="span-2 form-actions"><button type="submit" class="btn primary">Enviar aviso a responsables</button></div></form></div>':'';
+  const resetPanel=canResetSystem?'<div class="panel reset-panel"><div class="panel-head"><div><h3>Preparar entrega / reiniciar sistema</h3><p>Descarga un respaldo completo y limpia los datos operativos, conservando tu cuenta de Administrador general.</p></div><button class="btn danger" id="openSystemReset">Reiniciar datos</button></div><small class="field-hint">El reinicio elimina personal, asistencias, gastos, proyectos, checadores, usuarios secundarios, notificaciones e historial. Esta opción no está disponible para el rol JEFE.</small></div>':'';
   root.innerHTML=`${pageHead(`Hola, ${esc(state.user.name.split(' ')[0])}`,`Resumen de PERSONAL CÓBANO · ${new Date().toLocaleDateString('es-MX',{dateStyle:'full'})}`)}
-  <div class="grid stats-grid">${peopleCard}${statCard('Asistencias de hoy',d.attendanceToday,'Asistencia y retardo registrados','✓')}${statCard('Tu perfil',ROLE_LABEL[state.user.role],'Nivel de acceso actual','◉')}</div>
+  <div class="grid stats-grid">${peopleCard}${statCard('Asistencias de hoy',d.attendanceToday,'Asistencia y retardo registrados','✓')}${statCard('Tu perfil',ROLE_LABEL[role],'Nivel de acceso actual','◉')}</div>
   ${expenseSummary}
   ${negativePanel}
-  <div class="grid two-col"><div class="panel"><div class="panel-head"><div><h3>Accesos rápidos</h3><p>Continúa con las tareas principales</p></div></div><div class="grid three-col"><button class="btn secondary" data-go="personnel">＋ Registrar personal</button><button class="btn secondary" data-go="checker">◎ Checar asistencia</button>${state.user.role==='checador'?(canSeeCheckerFunds?'<button class="btn secondary" data-go="expenses">＄ Mis fondos</button>':''):'<button class="btn secondary" data-go="expenses">＄ Registrar movimiento</button>'}</div></div>
+  <div class="grid two-col"><div class="panel"><div class="panel-head"><div><h3>Accesos rápidos</h3><p>Continúa con las tareas principales</p></div></div><div class="grid three-col"><button class="btn secondary" data-go="personnel">＋ Registrar personal</button>${role==='jefe'?'<button class="btn secondary" data-go="attendance">▤ Ver asistencia</button>':'<button class="btn secondary" data-go="checker">◎ Checar asistencia</button>'}${role==='checador'?(canSeeCheckerFunds?'<button class="btn secondary" data-go="expenses">＄ Mis fondos</button>':''):'<button class="btn secondary" data-go="expenses">＄ Registrar movimiento</button>'}</div></div>
   <div class="panel"><div class="panel-head"><div><h3>Sincronización</h3><p>Información almacenada en la base de datos central</p></div><span class="status asistencia">● Activa</span></div><div class="inline-stats"><div><b>30 s</b>Actualización automática de vistas</div><div><b>Servidor</b>Datos centralizados</div></div></div></div>
+  ${announcementPanel}
   ${notificationPanel}
+  ${responsibleNoticePanel}
   ${checkerFundsNotificationPanel}
+  ${resetPanel}
   <div class="notice warning" style="margin-top:2px"><b>Importante:</b> el reconocimiento facial compara el rostro capturado con la plantilla registrada. Esta versión no incorpora prueba de vida certificada; no debe ser el único control antifraude en un proceso laboral definitivo.</div>`;
   $$('[data-go]',root).forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.go)));
   $('#openActivePersonnel')?.addEventListener('click',openActivePersonnelModal);
   $('#pushNotificationsBtn')?.addEventListener('click',async(e)=>{const button=e.currentTarget;button.disabled=true;try{await togglePushNotifications();}catch(error){toast(error.message,'error');}finally{button.disabled=false;await refreshPushButton();}});
-  refreshPushButton();
+  if($('#pushNotificationsBtn'))refreshPushButton();
+  $('#announcementForm')?.addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget,button=form.querySelector('button[type=submit]'),data=Object.fromEntries(new FormData(form).entries());button.disabled=true;button.textContent='Enviando…';try{const result=await api('/api/announcements',{method:'POST',body:JSON.stringify(data)});toast(`Aviso enviado a ${result.recipients} responsable(s).`);form.reset();}catch(error){toast(error.message,'error');}finally{button.disabled=false;button.textContent='Enviar aviso a responsables';}});
+  $('#openSystemReset')?.addEventListener('click',openAdminResetModal);
   $('#readAllNotifications')?.addEventListener('click',async()=>{try{await api('/api/notifications/read-all',{method:'POST'});await renderDashboard(root,true);}catch(e){toast(e.message,'error');}});
   $$('[data-read-notification]',root).forEach(b=>b.addEventListener('click',async()=>{try{await api(`/api/notifications/${b.dataset.readNotification}/read`,{method:'PATCH'});await renderDashboard(root,true);}catch(e){toast(e.message,'error');}}));
   $$('[data-resolve-notification]',root).forEach(b=>b.addEventListener('click',async()=>{if(!confirm('¿Marcar este aviso como atendido?'))return;try{await api(`/api/notifications/${b.dataset.resolveNotification}/resolve`,{method:'PATCH'});toast('Aviso marcado como atendido.');await renderDashboard(root,true);}catch(e){toast(e.message,'error');}}));
+}
+async function openAdminResetModal(){
+  if(state.user?.role!=='admin')return toast('Solo el Administrador general puede reiniciar el sistema.','error');
+  const modal=$('#modalRoot');
+  modal.innerHTML='<div class="modal-backdrop" id="systemResetBackdrop"><div class="modal modal-wide" role="dialog" aria-modal="true"><div class="modal-head"><div><h3>Reinicio total de PERSONAL CÓBANO</h3><p class="muted">Acción exclusiva del Administrador general</p></div><button type="button" class="modal-close" id="closeSystemReset">×</button></div><div class="notice warning"><b>Esta acción es destructiva.</b> Se eliminarán trabajadores, asistencias, gastos, proyectos, cuentas secundarias, checadores, notificaciones e historial. Tu cuenta actual de Administrador general se conservará.</div><div class="panel" style="margin-top:14px"><div class="panel-head"><div><h3>1. Descargar respaldo completo</h3><p>Incluye tablas de datos y archivos privados: fotografías, IMSS, constancias fiscales, INE y comprobantes.</p></div></div><button type="button" class="btn primary" id="downloadSystemBackup">↓ Descargar respaldo antes de reiniciar</button><div id="backupStatus" class="field-hint" style="margin-top:8px">El reinicio permanecerá bloqueado hasta que descargues el respaldo.</div></div><form id="systemResetForm" class="form-grid" style="margin-top:14px"><label class="span-2">2. Escribe exactamente esta frase para confirmar:<b>REINICIAR PERSONAL CÓBANO</b><input id="systemResetPhrase" autocomplete="off" placeholder="Escribe la frase de confirmación" disabled required/></label><div class="span-2 form-actions"><button type="button" class="btn secondary" id="cancelSystemReset">Cancelar</button><button type="submit" class="btn danger" id="confirmSystemReset" disabled>Reiniciar definitivamente</button></div></form></div></div>';
+  let backupDownloaded=false,backupToken='';
+  const phrase='REINICIAR PERSONAL CÓBANO';
+  const close=()=>{modal.innerHTML='';};
+  $('#closeSystemReset').addEventListener('click',close);
+  $('#cancelSystemReset').addEventListener('click',close);
+  $('#systemResetBackdrop').addEventListener('click',e=>{if(e.target.id==='systemResetBackdrop')close();});
+  const phraseInput=$('#systemResetPhrase'),confirmButton=$('#confirmSystemReset');
+  const refreshConfirm=()=>{confirmButton.disabled=!(backupDownloaded&&phraseInput.value===phrase);};
+  phraseInput.addEventListener('input',refreshConfirm);
+  $('#downloadSystemBackup').addEventListener('click',async e=>{
+    const button=e.currentTarget,old=button.textContent;
+    button.disabled=true;button.textContent='Generando respaldo…';
+    try{
+      const response=await fetch('/api/admin/reset/backup',{credentials:'same-origin'});
+      if(!response.ok){let message='No fue posible generar el respaldo.';try{const data=await response.json();message=data.error||message;}catch{}throw new Error(message);}
+      backupToken=String(response.headers.get('X-Cobano-Backup-Token')||'');
+      if(!/^[a-f0-9]{64}$/.test(backupToken))throw new Error('El servidor no confirmó el respaldo de esta sesión. No se habilitó el reinicio.');
+      const blob=await response.blob();
+      if(!blob.size)throw new Error('El respaldo está vacío. El reinicio fue cancelado.');
+      const url=URL.createObjectURL(blob),a=document.createElement('a');
+      a.href=url;a.download='PERSONAL_COBANO_RESPALDO_'+mexicoDate()+'.json';
+      document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+      backupDownloaded=true;phraseInput.disabled=false;
+      $('#backupStatus').textContent='Respaldo descargado. Guárdalo en un lugar seguro antes de continuar.';
+      $('#backupStatus').className='status asistencia';
+      toast('Respaldo descargado. Ya puedes confirmar el reinicio.');
+      refreshConfirm();
+    }catch(error){toast(error.message,'error');}
+    finally{button.disabled=false;button.textContent=old;}
+  });
+  $('#systemResetForm').addEventListener('submit',async e=>{
+    e.preventDefault();
+    if(!backupDownloaded)return toast('Primero descarga el respaldo completo.','error');
+    if(phraseInput.value!==phrase)return toast('La frase de confirmación no coincide.','error');
+    if(!confirm('Última confirmación: ¿quieres eliminar los datos operativos y las cuentas secundarias? Tu cuenta de Administrador general se conservará.'))return;
+    confirmButton.disabled=true;confirmButton.textContent='Reiniciando…';
+    try{
+      const result=await api('/api/admin/reset',{method:'POST',body:JSON.stringify({confirmation:phrase,backup_token:backupToken})});
+      close();
+      state.personnel=[];state.attendance=[];state.expenses=[];state.users=[];state.charts.forEach(chart=>chart.destroy());state.charts=[];
+      toast('Reinicio completado. Se conservó tu cuenta de Administrador general.');
+      await api('/api/auth/me').then(x=>{state.user=x.user;});
+      navigate('dashboard',{history:false,force:true});
+      if(result.storage_cleanup_errors)toast('Los datos se reiniciaron, pero algunos archivos privados requieren revisión de almacenamiento. Conserva el respaldo.','error');
+    }catch(error){toast(error.message,'error');confirmButton.disabled=false;confirmButton.textContent='Reiniciar definitivamente';}
+  });
 }
 async function openActivePersonnelModal(){
   const modal=$('#modalRoot');
@@ -238,8 +301,9 @@ async function renderPersonnel(root){
   let initialProjects=[];
   if(state.user.role==='responsable')initialProjects=(await api('/api/projects')).projects.map(x=>x.project);
   let responsibleOptions='';
-  if(state.user.role==='admin'){
-    const users=state.users.length?state.users:await api('/api/users');state.users=users;
+  if(['admin','jefe'].includes(state.user.role)){
+    const users=state.user.role==='admin'?(state.users.length?state.users:await api('/api/users')):(await api('/api/finance/filters')).responsibles;
+    if(state.user.role==='admin')state.users=users;
     responsibleOptions=users.filter(u=>u.role==='responsable'&&u.active&&!u.deleted_at).map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('');
   }
   const addButton=`<button type="button" class="btn primary" id="togglePersonForm">＋ Agregar registro personal</button>`;
@@ -247,8 +311,8 @@ async function renderPersonnel(root){
   <div class="panel hidden" id="personFormPanel"><div class="panel-head"><div><h3>Nuevo registro de personal</h3><p>Completa los datos básicos y registra el rostro posteriormente.</p></div><button type="button" class="btn secondary small" id="closePersonForm">Cerrar</button></div>
   <form id="personForm" class="form-grid">
     <label>Nombre completo<input name="name" required placeholder="Nombre y apellidos" /></label>
-    ${state.user.role==='admin'?`<label class="span-2">Responsable<select name="responsible_user_id" id="personOwner" required><option value="">Selecciona responsable primero</option>${responsibleOptions}</select></label>`:''}
-    <label>Proyecto<select id="personProject" name="project" required><option value="">${state.user.role==='admin'?'Selecciona responsable primero':'Selecciona proyecto asignado'}</option>${[...new Set(initialProjects)].sort().map(x=>`<option value="${esc(x)}" ${initialProjects.length===1?'selected':''}>${esc(x)}</option>`).join('')}</select><small class="field-hint">Los proyectos se asignan desde Usuarios y permisos.</small></label>
+    ${['admin','jefe'].includes(state.user.role)?`<label class="span-2">Responsable<select name="responsible_user_id" id="personOwner" required><option value="">Selecciona responsable primero</option>${responsibleOptions}</select></label>`:''}
+    <label>Proyecto<select id="personProject" name="project" required><option value="">${['admin','jefe'].includes(state.user.role)?'Selecciona responsable primero':'Selecciona proyecto asignado'}</option>${[...new Set(initialProjects)].sort().map(x=>`<option value="${esc(x)}" ${initialProjects.length===1?'selected':''}>${esc(x)}</option>`).join('')}</select><small class="field-hint">Los proyectos se asignan desde Usuarios y permisos.</small></label>
     <label>Puesto o actividad<input name="position" placeholder="Ej. Ayudante, operador" /></label>
     <label>Teléfono<input name="phone" placeholder="Teléfono (opcional)" /></label>
     <label>CURP<input name="curp" maxlength="18" placeholder="CURP (opcional)" /></label>
@@ -268,8 +332,9 @@ async function renderPersonnel(root){
   const personProject=$('#personProject');
   const refreshPersonProjects=async ownerId=>{
     try{
-      const url=state.user.role==='admin'?`/api/projects?responsible_id=${encodeURIComponent(ownerId||'')}`:'/api/projects';
-      if(state.user.role==='admin'&&!ownerId){personProject.innerHTML='<option value="">Selecciona responsable primero</option>';return;}
+      const canChooseOwner=['admin','jefe'].includes(state.user.role);
+      const url=canChooseOwner?`/api/projects?responsible_id=${encodeURIComponent(ownerId||'')}`:'/api/projects';
+      if(canChooseOwner&&!ownerId){personProject.innerHTML='<option value="">Selecciona responsable primero</option>';return;}
       const data=await api(url),names=[...new Set((data.projects||[]).map(x=>x.project).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
       personProject.innerHTML='<option value="">'+(names.length?'Selecciona proyecto':'Sin proyectos asignados')+'</option>'+names.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('');
       if(names.length===1)personProject.value=names[0];
@@ -292,8 +357,9 @@ async function renderPersonnel(root){
   });
   const statusFor=p=>p.terminated_on?'BAJA':(p.current_status||(!p.active?'INACTIVO':'ACTIVO'));
   const pillFor=p=>{const code=statusFor(p);const labels={ACTIVO:'Activo',VACACIONES:'Vacaciones',DESCANSO:'Descanso',INCAPACIDAD:'Incapacidad',BAJA:'Baja del proyecto',INACTIVO:'Inactivo'};const cls={ACTIVO:'asistencia',VACACIONES:'vacaciones',DESCANSO:'descanso',INCAPACIDAD:'incapacidad',BAJA:'baja',INACTIVO:'falta'};return `<span class="status ${cls[code]||'pendiente'}">${labels[code]||code}</span>`;};
-  const actionHtml=p=>`${p.active?`<button class="btn small secondary" data-transfer-person="${p.id}">Cambio de proyecto</button><button class="btn small secondary" data-person-period="${p.id}">Programar descanso / vacaciones</button><button class="btn small danger" data-terminate-person="${p.id}">Dar de baja</button>`:`<button class="btn small secondary" data-edit-termination="${p.id}">Corregir baja</button><button class="btn small teal" data-reactivate-person="${p.id}">Reactivar</button>`}<button class="btn small secondary" data-face="${p.id}" ${!p.active?'disabled':''}>Registrar rostro</button><button class="btn small danger" data-delete-person="${p.id}">Eliminar</button>${p.has_face?`<button class="icon-action" data-delete-face="${p.id}" title="Eliminar plantilla facial">⌫</button>`:''}`;
+  const actionHtml=p=>`${p.active?`<button class="btn small secondary" data-transfer-person="${p.id}">Cambio de proyecto</button><button class="btn small secondary" data-person-period="${p.id}">Programar descanso / vacaciones</button><button class="btn small danger" data-terminate-person="${p.id}">Dar de baja</button>`:`<button class="btn small secondary" data-edit-termination="${p.id}">Corregir baja</button><button class="btn small teal" data-reactivate-person="${p.id}">Reactivar</button>`}<button class="btn small secondary" data-face="${p.id}" ${!p.active?'disabled':''}>Registrar rostro</button><button class="btn small danger" data-delete-person="${p.id}">Eliminar</button><button class="btn small secondary" data-documents-person="${p.id}">Documentos</button>${p.has_face?`<button class="icon-action" data-delete-face="${p.id}" title="Eliminar plantilla facial">⌫</button>`:''}`;
   const bindActions=()=>{
+    $$('[data-documents-person]').forEach(b=>b.addEventListener('click',()=>openPersonnelDocumentsModal(people.find(x=>x.id===Number(b.dataset.documentsPerson)))));
     $$('[data-person-period]').forEach(b=>b.addEventListener('click',()=>openPersonnelPeriodModal(people.find(x=>x.id===Number(b.dataset.personPeriod)),root)));
     $$('[data-face]').forEach(b=>b.addEventListener('click',()=>openCamera('enroll',Number(b.dataset.face))));
     $$('[data-delete-face]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('¿Eliminar la plantilla facial de este trabajador?'))return;try{await api(`/api/personnel/${b.dataset.deleteFace}/face`,{method:'DELETE'});toast('Plantilla facial eliminada.');renderPersonnel(root);}catch(e){toast(e.message,'error');}}));
@@ -315,6 +381,40 @@ async function renderPersonnel(root){
   $('#personSearch').addEventListener('input',draw);$('#personFilter').addEventListener('change',draw);
   $$('[data-person-layout]').forEach(b=>b.addEventListener('click',()=>{state.personnelLayout=b.dataset.personLayout;draw();}));
   draw();
+}
+async function openPersonnelDocumentsModal(person){
+  if(!person)return;
+  const modal=$('#modalRoot');
+  const docs=[
+    {type:'imss',label:'IMSS',hint:'Documento o constancia del IMSS'},
+    {type:'constancia_fiscal',label:'Constancia fiscal',hint:'Constancia de situación fiscal'},
+    {type:'ine_frente',label:'INE — frente',hint:'Parte frontal de la identificación'},
+    {type:'ine_reverso',label:'INE — reverso',hint:'Parte posterior de la identificación'}
+  ];
+  const draw=async()=>{
+    const status=await api(`/api/personnel/${person.id}/documents`);
+    modal.innerHTML=`<div class="modal-backdrop" id="personDocsBackdrop"><div class="modal modal-wide"><div class="modal-head"><div><h3>Documentos del trabajador</h3><p class="muted">${esc(person.name)} · ${esc(person.project||'Sin proyecto')}</p></div><button type="button" class="modal-close" id="closePersonDocs">×</button></div>
+      <div class="notice">Los documentos se guardan en almacenamiento privado. Solo los perfiles autorizados pueden consultarlos; no se muestran en el directorio de Personal.</div>
+      <div class="document-list">${docs.map(d=>`<div class="document-row"><div class="document-info"><b>${d.label}</b><small>${d.hint}</small></div><div class="document-actions">${status[d.type]?`<a class="btn small secondary" href="/api/personnel/${person.id}/documents/${d.type}" target="_blank" rel="noopener">Ver archivo ↗</a>`:'<span class="status retardo">Pendiente</span>'}<input type="file" id="personDocFile_${d.type}" accept="application/pdf,image/jpeg,image/png,image/webp" class="document-file"/><button type="button" class="btn small primary" data-upload-person-doc="${d.type}">${status[d.type]?'Reemplazar':'Subir'}</button></div></div>`).join('')}</div>
+      <div class="form-actions"><button type="button" class="btn secondary" id="closePersonDocsBottom">Cerrar</button></div>
+    </div></div>`;
+    const close=()=>{modal.innerHTML='';};
+    $('#closePersonDocs').addEventListener('click',close);
+    $('#closePersonDocsBottom').addEventListener('click',close);
+    $('#personDocsBackdrop').addEventListener('click',e=>{if(e.target.id==='personDocsBackdrop')close();});
+    $$('[data-upload-person-doc]',modal).forEach(button=>button.addEventListener('click',async()=>{
+      const type=button.dataset.uploadPersonDoc,input=$('#personDocFile_'+type,modal),file=input?.files?.[0];
+      if(!file)return toast('Selecciona primero el documento que deseas subir.','error');
+      const form=new FormData();form.append('file',file);
+      button.disabled=true;button.textContent='Subiendo…';
+      try{
+        await api(`/api/personnel/${person.id}/documents/${type}`,{method:'POST',body:form});
+        toast('Documento guardado de forma privada.');
+        await draw();
+      }catch(error){toast(error.message,'error');button.disabled=false;button.textContent=status[type]?'Reemplazar':'Subir';}
+    }));
+  };
+  try{await draw();}catch(error){toast(error.message,'error');modal.innerHTML='';}
 }
 async function openPersonnelPeriodModal(person,root){
   if(!person)return;
@@ -383,12 +483,17 @@ async function renderChecker(root){
 }
 async function renderAttendance(root){
   await getPersonnel();
+  const isChief=state.user.role==='jefe';
+  const attendanceFilters=isChief?await api('/api/finance/filters'):null;
+  const responsibleOptions=isChief?(attendanceFilters.responsibles||[]).filter(x=>x.role==='responsable').map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join(''):'';
   const today=mexicoDate(),month=today.slice(0,7);
   const people=state.personnel.filter(p=>p.active||p.terminated_on);
   const projects=[...new Set(people.map(p=>String(p.project||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
   const editable=Object.entries(STATUS).filter(([k])=>ATTENDANCE_INPUT_STATUSES.includes(k));
-  const canDelete=['admin','personal_admin','responsable'].includes(state.user.role);
+  const canEditAttendance=['admin','personal_admin','responsable'].includes(state.user.role);
+  const canDelete=canEditAttendance;
   root.innerHTML=`${pageHead('Asistencia','Vista del día y concentrado quincenal o mensual con simbología. Los descansos, vacaciones e incapacidades se programan desde Personal.')}
+    ${isChief?`<div class="panel"><div class="toolbar"><label class="field-label">Responsable<select id="attendanceResponsibleFilter" class="filter-select"><option value="">Todos los responsables</option>${responsibleOptions}</select></label><span class="field-hint">El filtro se aplica a la asistencia diaria, concentrado y exportación.</span></div></div>`:''}
     <div class="panel"><div class="panel-head"><div><h3>Asistencia del día</h3><p>Solo se muestran los registros y pendientes de la fecha seleccionada.</p></div><label class="field-label">Fecha<input type="date" id="dailyDate" class="filter-select" value="${today}" max="${today}"/></label></div>
       <div class="toolbar"><label class="field-label">Proyecto<select id="dailyProject" class="filter-select"><option value="">Todos mis proyectos</option>${projects.map(p=>`<option value="${esc(p)}">${esc(p)}</option>`).join('')}</select></label><div class="inline-stats" id="dailyStats"></div></div>
       <div class="table-wrap"><table class="data-table"><thead><tr><th>Trabajador</th><th>Proyecto</th><th>Responsable</th><th>Hora</th><th>Estatus</th><th>Acción</th></tr></thead><tbody id="dailyAttendanceRows"></tbody></table></div>
@@ -432,33 +537,36 @@ async function renderAttendance(root){
   };
   async function loadDaily(){
     const date=$('#dailyDate').value||today,project=$('#dailyProject').value;
-    dailyRows=await api(`/api/attendance/overview?date=${encodeURIComponent(date)}${project?`&project=${encodeURIComponent(project)}`:''}`);
+    const responsibleId=$('#attendanceResponsibleFilter')?.value||'';
+    dailyRows=await api(`/api/attendance/overview?date=${encodeURIComponent(date)}${project?`&project=${encodeURIComponent(project)}`:''}${responsibleId?`&responsible_user_id=${encodeURIComponent(responsibleId)}`:''}`);
     const counts={ASISTENCIA:0,RETARDO:0,FALTA:0,PENDIENTE:0,DESCANSO:0,VACACIONES:0,INCAPACIDAD:0,BAJA:0,OTRO_PROYECTO:0};dailyRows.forEach(x=>counts[x.status_code]=(counts[x.status_code]||0)+1);
     $('#dailyStats').innerHTML=`<span><b>${counts.ASISTENCIA+counts.RETARDO}</b> Asistencias</span><span><b>${counts.FALTA}</b> Faltas</span><span><b>${counts.PENDIENTE}</b> Pendientes</span><span><b>${counts.DESCANSO+counts.VACACIONES+counts.INCAPACIDAD}</b> Ausencias programadas</span>`;
-    $('#dailyAttendanceRows').innerHTML=dailyRows.length?dailyRows.map(x=>{const person=people.find(p=>Number(p.id)===Number(x.id));const action=x.attendance_id?`<button class="btn small secondary" data-daily-edit="${x.attendance_id}">Corregir</button>${canDelete?`<button class="btn small danger" data-daily-delete="${x.attendance_id}">Eliminar</button>`:''}`:(['PENDIENTE','FALTA'].includes(x.status_code)&&person?`<button class="btn small primary" data-daily-add="${x.id}">Registrar</button>`:'—');return `<tr><td><b>${esc(x.name)}</b></td><td>${esc(x.project||'—')}</td><td>${esc(x.responsible_name||'—')}</td><td>${esc(x.entry_time||'—')}</td><td>${statusPill(x.status_code)}</td><td>${action}</td></tr>`;}).join(''):'<tr><td colspan="6"><div class="empty-state">No hay personas en la fecha seleccionada.</div></td></tr>';
+    $('#dailyAttendanceRows').innerHTML=dailyRows.length?dailyRows.map(x=>{const person=people.find(p=>Number(p.id)===Number(x.id));const action=x.attendance_id?(canEditAttendance?`<button class="btn small secondary" data-daily-edit="${x.attendance_id}">Corregir</button>${canDelete?`<button class="btn small danger" data-daily-delete="${x.attendance_id}">Eliminar</button>`:''}`:'Consulta'):((canEditAttendance&&['PENDIENTE','FALTA'].includes(x.status_code)&&person)?`<button class="btn small primary" data-daily-add="${x.id}">Registrar</button>`:'—');return `<tr><td><b>${esc(x.name)}</b></td><td>${esc(x.project||'—')}</td><td>${esc(x.responsible_name||'—')}</td><td>${esc(x.entry_time||'—')}</td><td>${statusPill(x.status_code)}</td><td>${action}</td></tr>`;}).join(''):'<tr><td colspan="6"><div class="empty-state">No hay personas en la fecha seleccionada.</div></td></tr>';
     $$('[data-daily-edit]').forEach(b=>b.addEventListener('click',()=>{const record=state.attendance.find(r=>Number(r.id)===Number(b.dataset.dailyEdit));const row=dailyRows.find(x=>Number(x.attendance_id)===Number(b.dataset.dailyEdit));const person=people.find(p=>Number(p.id)===Number(row?.id));if(row&&person)openAttendanceEditor(person,date,{id:Number(row.attendance_id),personnel_id:Number(person.id),attendance_date:date,entry_time:row.entry_time,status:row.attendance_status});}));
     $$('[data-daily-add]').forEach(b=>b.addEventListener('click',()=>{const person=people.find(p=>Number(p.id)===Number(b.dataset.dailyAdd));if(person)openAttendanceEditor(person,date,null);}));
     $$('[data-daily-delete]').forEach(b=>b.addEventListener('click',async()=>{const id=Number(b.dataset.dailyDelete);if(!confirm('¿Enviar este registro de asistencia a Eliminados? Podrás restaurarlo durante 7 días.'))return;const reason=prompt('Motivo (opcional):','');if(reason===null)return;try{await api(`/api/attendance/${id}`,{method:'DELETE',body:JSON.stringify({reason})});toast('Asistencia enviada a Eliminados.');await loadDaily();await loadMatrix();}catch(e){toast(e.message,'error');}}));
   }
   async function loadMatrix(){
     const range=monthBounds();matrixStart=range.from;matrixEnd=range.to;
-    const selectedProject=$('#matrixProject').value,search=$('#matrixSearch').value.trim().toLowerCase();
-    const results=await Promise.all([api(`/api/attendance?from=${matrixStart}&to=${matrixEnd}`),api(`/api/personnel/status-periods?from=${matrixStart}&to=${matrixEnd}`)]);
+    const selectedProject=$('#matrixProject').value,search=$('#matrixSearch').value.trim().toLowerCase(),selectedResponsible=$('#attendanceResponsibleFilter')?.value||'';
+    const responsibleId=$('#attendanceResponsibleFilter')?.value||'';
+    const results=await Promise.all([api(`/api/attendance?from=${matrixStart}&to=${matrixEnd}${responsibleId?`&responsible_user_id=${encodeURIComponent(responsibleId)}`:''}`),api(`/api/personnel/status-periods?from=${matrixStart}&to=${matrixEnd}`)]);
     matrixRecords=results[0];state.attendance=matrixRecords;matrixPeriods=results[1];
     matrixDays=[];for(let d=matrixStart;d<=matrixEnd;d=plusDays(d,1))matrixDays.push(d);
-    matrixPeople=people.filter(p=>{const hired=!p.hired_on||String(p.hired_on).slice(0,10)<=matrixEnd;const terminated=!p.terminated_on||String(p.terminated_on).slice(0,10)>=matrixStart;const inScope=!!p.active||!!p.terminated_on;const projectOk=!selectedProject||p.project===selectedProject;const searchOk=!search||`${p.name} ${p.project||''} ${p.responsible_name||''}`.toLowerCase().includes(search);return hired&&terminated&&inScope&&projectOk&&searchOk;});
+    matrixPeople=people.filter(p=>{const hired=!p.hired_on||String(p.hired_on).slice(0,10)<=matrixEnd;const terminated=!p.terminated_on||String(p.terminated_on).slice(0,10)>=matrixStart;const inScope=!!p.active||!!p.terminated_on;const projectOk=!selectedProject||p.project===selectedProject;const searchOk=!search||`${p.name} ${p.project||''} ${p.responsible_name||''}`.toLowerCase().includes(search);const responsibleOk=!selectedResponsible||String(p.responsible_user_id)===selectedResponsible;return hired&&terminated&&inScope&&projectOk&&searchOk&&responsibleOk;});
     const recordMap=new Map(matrixRecords.map(x=>[`${x.personnel_id}:${x.attendance_date}`,x]));
     let worked=0,missing=0,off=0;
     const daysHeader=matrixDays.map(d=>`<th><span>${fmtDay(d)}</span><small>${['D','L','M','M','J','V','S'][new Date(`${d}T12:00:00Z`).getUTCDay()]}</small></th>`).join('');
     $('#attendanceMatrixHead').innerHTML=`<tr><th class="matrix-name-col">Trabajador</th>${daysHeader}<th class="matrix-total-col">Trabajados</th></tr>`;
     $('#attendanceMatrixBody').innerHTML=matrixPeople.length?matrixPeople.map(person=>{
-      let personWorked=0;const cells=matrixDays.map(date=>{const record=recordMap.get(`${person.id}:${date}`)||null,code=statusForDay(person,date,record);if(['ASISTENCIA','RETARDO'].includes(code)){personWorked++;worked++;}if(['FALTA','PENDIENTE'].includes(code))missing++;if(['DESCANSO','VACACIONES','INCAPACIDAD','BAJA'].includes(code))off++;const canEdit=date<=today&&!['DESCANSO','VACACIONES','INCAPACIDAD','BAJA','FUTURO'].includes(code);const symbol=symbolFor(code);return `<td><button type="button" class="matrix-cell ${STATUS[code]?.cls||'future'}" data-matrix-person="${person.id}" data-matrix-date="${date}" ${!canEdit?'disabled':''} title="${esc(date)} · ${esc(STATUS[code]?.label||code)}">${symbol}</button></td>`;}).join('');
+      let personWorked=0;const cells=matrixDays.map(date=>{const record=recordMap.get(`${person.id}:${date}`)||null,code=statusForDay(person,date,record);if(['ASISTENCIA','RETARDO'].includes(code)){personWorked++;worked++;}if(['FALTA','PENDIENTE'].includes(code))missing++;if(['DESCANSO','VACACIONES','INCAPACIDAD','BAJA'].includes(code))off++;const canEdit=canEditAttendance&&date<=today&&!['DESCANSO','VACACIONES','INCAPACIDAD','BAJA','FUTURO'].includes(code);const symbol=symbolFor(code);return `<td><button type="button" class="matrix-cell ${STATUS[code]?.cls||'future'}" data-matrix-person="${person.id}" data-matrix-date="${date}" ${!canEdit?'disabled':''} title="${esc(date)} · ${esc(STATUS[code]?.label||code)}">${symbol}</button></td>`;}).join('');
       return `<tr><th class="matrix-name-col"><b>${esc(person.name)}</b><small>${esc(person.project||'')}</small></th>${cells}<td class="matrix-total-col"><b>${personWorked}</b></td></tr>`;
     }).join(''):`<tr><td colspan="${matrixDays.length+2}"><div class="empty-state">No hay personal en este periodo.</div></td></tr>`;
     $('#matrixSummary').innerHTML=`<span><b>${matrixPeople.length}</b> Trabajadores</span><span><b>${worked}</b> Días trabajados</span><span><b>${missing}</b> Faltas / pendientes</span><span><b>${off}</b> Descansos, vacaciones, incapacidades o bajas</span><span class="muted-cell">${matrixStart} al ${matrixEnd}</span>`;
     $$('[data-matrix-person]').forEach(b=>b.addEventListener('click',()=>{const person=people.find(p=>Number(p.id)===Number(b.dataset.matrixPerson));const date=b.dataset.matrixDate;const record=recordMap.get(`${person.id}:${date}`)||null;if(person)openAttendanceEditor(person,date,record);}));
   }
   const refreshAll=async()=>{await loadDaily();await loadMatrix();};
+  $('#attendanceResponsibleFilter')?.addEventListener('change',refreshAll);
   $('#dailyDate').addEventListener('change',loadDaily);$('#dailyProject').addEventListener('change',loadDaily);
   ['attendanceMonth','attendanceRange','matrixProject'].forEach(id=>$('#'+id).addEventListener('change',loadMatrix));let matrixSearchTimer=null;$('#matrixSearch').addEventListener('input',()=>{clearTimeout(matrixSearchTimer);matrixSearchTimer=setTimeout(loadMatrix,300);});
   $('#printAttendance').addEventListener('click',()=>window.print());
@@ -563,14 +671,20 @@ async function renderExpenses(root, preferredResponsibleId=''){
   const checkerFunds=state.user.role==='responsable'?await api('/api/checker-funds'):null;
   const preservedResponsible=String(preferredResponsibleId||state.expenseFilterResponsibleId||$('#expenseResponsible')?.value||'');
   state.expenses=await api('/api/expenses');
-  const canViewAll=state.user.role==='admin'||state.user.can_view_all_expenses===true;
   const isAdmin=state.user.role==='admin';
-  const canCreate=['admin','responsable'].includes(state.user.role);
+  const isChief=state.user.role==='jefe';
+  const canViewAll=isAdmin||isChief||state.user.can_view_all_expenses===true;
+  const canCreate=['admin','jefe','responsable'].includes(state.user.role);
   let responsibleUsers=[];
   let initialExpenseProjects=[];
+  let financeFilters=null;
   if(isAdmin){
     const users=await api('/api/users');
     responsibleUsers=users.filter(u=>u.role==='responsable'&&u.active);
+  }else if(isChief){
+    financeFilters=await api('/api/finance/filters');
+    responsibleUsers=(financeFilters.responsibles||[]).filter(u=>['responsable','jefe'].includes(u.role));
+    initialExpenseProjects=financeFilters.projects||[];
   }else if(state.user.role==='responsable'){
     initialExpenseProjects=(await api('/api/projects')).projects.map(x=>x.project);
   }
@@ -594,15 +708,15 @@ async function renderExpenses(root, preferredResponsibleId=''){
       <div class="expense-summary-row"><div><span>INGRESOS DE LA SEMANA</span><b class="income-text" id="expenseWeekIncome">${money(0)}</b></div><div><span>GASTOS DE LA SEMANA</span><b class="egress-text" id="expenseWeekEgress">${money(0)}</b></div><div><span>SALDO DE LA SEMANA</span><b id="expenseWeekNet">${money(0)}</b></div></div>
     </div>
     <div class="expense-filters panel">
-      <div class="toolbar expense-toolbar">${isAdmin?`<label class="field-label">Responsable<select id="expenseResponsible" class="filter-select"><option value="">Todos los responsables</option>${responsibleUsers.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></label>`:''}<span class="expense-filter-caption">Vista de movimientos: ${weekLabel}</span><button class="btn secondary small" id="printExpenses">Imprimir semana</button></div>
+      <div class="toolbar expense-toolbar">${canViewAll?`<label class="field-label">Responsable<select id="expenseResponsible" class="filter-select"><option value="">Todos los responsables y jefes</option>${responsibleUsers.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></label>`:''}${isChief?`<label class="field-label">Proyecto<select id="expenseProjectFilter" class="filter-select"><option value="">Todos los proyectos</option>${initialExpenseProjects.map(p=>`<option value="${esc(p)}">${esc(p)}</option>`).join('')}</select></label>`:''}<span class="expense-filter-caption">Vista de movimientos: ${weekLabel}</span><button class="btn secondary small" id="printExpenses">Imprimir semana</button></div>
       <div class="expense-filter-tabs" role="group" aria-label="Filtrar movimientos"><button class="active" data-expense-type="TODOS">Todos</button><button data-expense-type="INGRESO">Ingresos</button><button data-expense-type="EGRESO">Gastos</button></div>
     </div>
     ${canCreate?`<div class="panel expense-form-panel"><div class="panel-head"><div><h3>Registrar movimiento</h3><p>Captura cada ingreso recibido o gasto realizado durante la semana.</p></div></div>
       <form id="expenseForm" class="form-grid" enctype="multipart/form-data">
-        <label>Tipo de movimiento<select name="movement_type" id="movementType" required><option value="EGRESO">− Gasto</option><option value="INGRESO">＋ Ingreso</option></select></label>
+        ${isChief?'<input type="hidden" name="movement_type" value="EGRESO"/>':`<label>Tipo de movimiento<select name="movement_type" id="movementType" required><option value="EGRESO">− Gasto</option><option value="INGRESO">＋ Ingreso</option></select></label>`}
         <label>Fecha<input type="date" name="expense_date" value="${localDate()}" required/></label>
         ${isAdmin?`<label class="span-2">Responsable<select name="responsible_user_id" id="expenseEntryResponsible" required><option value="">Selecciona responsable</option>${responsibleUsers.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></label>`:`<label class="span-2">Responsable<input value="${esc(state.user.name)}" readonly aria-readonly="true"/><small class="field-hint">Se asigna automáticamente desde tu cuenta.</small></label>`}
-        <label>Proyecto<select name="project" id="expenseProject" required><option value="">${isAdmin?'Selecciona responsable primero':'Selecciona proyecto asignado'}</option>${[...new Set(initialExpenseProjects)].sort().map(x=>`<option value="${esc(x)}" ${initialExpenseProjects.length===1?'selected':''}>${esc(x)}</option>`).join('')}</select><small class="field-hint">Solo aparecen proyectos asignados a la cuenta del responsable.</small></label>
+        <label>Proyecto<select name="project" id="expenseProject" ${isChief?'':'required'}><option value="">${isChief?'Sin proyecto / gasto general':isAdmin?'Selecciona responsable primero':'Selecciona proyecto asignado'}</option>${[...new Set(initialExpenseProjects)].sort().map(x=>`<option value="${esc(x)}" ${initialExpenseProjects.length===1?'selected':''}>${esc(x)}</option>`).join('')}</select><small class="field-hint">${isChief?'Puedes registrar un gasto general sin asignar proyecto.':'Solo aparecen proyectos asignados a la cuenta del responsable.'}</small></label>
         <label>Categoría<select name="category" id="movementCategory" required>${expenseCategories.map(x=>`<option>${x}</option>`).join('')}</select></label>
         <label>Descripción<input name="description" required placeholder="Ej. combustible, alimentación o anticipo recibido"/></label>
         <label>Importe (MXN)<input name="amount" type="number" step="0.01" min="0.01" required placeholder="0.00"/></label>
@@ -615,18 +729,20 @@ async function renderExpenses(root, preferredResponsibleId=''){
     </div>`:''}
     <div class="grid two-col expense-charts-grid"><div class="panel"><div class="panel-head"><div><h3>Ingresos vs. gastos</h3><p>Movimientos del periodo sábado a viernes</p></div></div><div class="chart-wrap"><canvas id="cashFlowChart"></canvas></div></div><div class="panel"><div class="panel-head"><div><h3>Distribución de gastos</h3><p>Gastos por categoría de esta semana</p></div></div><div class="chart-wrap"><canvas id="expenseCategoryChart"></canvas></div></div></div>
     ${canViewAll?`<div class="panel"><div class="panel-head"><div><h3>Reporte por responsable</h3><p>Comparativo semanal de dinero recibido, gastos y saldo acumulado.</p></div></div><div class="chart-wrap"><canvas id="responsibleExpenseChart"></canvas></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Responsable</th><th>Ingresos semana</th><th>Gastos semana</th><th>Saldo acumulado</th></tr></thead><tbody id="responsibleExpenseRows"></tbody></table></div></div>`:`<div class="panel"><div class="panel-head"><div><h3>Mi resumen</h3><p>Solo aparecen tus propios movimientos y saldo.</p></div></div><div class="inline-stats" id="myExpenseSummary"></div></div>`}
-    <div class="panel"><div class="panel-head"><div><h3>Movimientos de la semana</h3><p>${canViewAll?'Vista general de responsables autorizados.':'Solo tus ingresos y gastos.'}</p></div><input id="expenseSearch" class="search-input" placeholder="Buscar movimiento…"/></div><div class="table-wrap"><table class="data-table"><thead><tr>${canViewAll?'<th>Responsable</th>':''}<th>Fecha</th><th>Tipo de movimiento</th><th>Proyecto</th><th>Categoría</th><th>Descripción</th><th>Importe</th><th>Comprobante</th>${(isAdmin||state.user.role==='responsable')?'<th>Acción</th>':''}</tr></thead><tbody id="expenseRows"></tbody></table></div></div>`;
+    <div class="panel"><div class="panel-head"><div><h3>Movimientos de la semana</h3><p>${canViewAll?'Vista general de responsables autorizados.':'Solo tus ingresos y gastos.'}</p></div><input id="expenseSearch" class="search-input" placeholder="Buscar movimiento…"/></div><div class="table-wrap"><table class="data-table"><thead><tr>${canViewAll?'<th>Responsable / Jefe</th>':''}<th>Fecha</th><th>Tipo de movimiento</th><th>Proyecto</th><th>Categoría</th><th>Descripción</th><th>Importe</th><th>Comprobante</th>${(isAdmin||state.user.role==='responsable')?'<th>Acción</th>':''}</tr></thead><tbody id="expenseRows"></tbody></table></div></div>`;
 
   const expenseResponsibleSelect=$('#expenseResponsible');
   if(expenseResponsibleSelect && preservedResponsible && [...expenseResponsibleSelect.options].some(o=>o.value===preservedResponsible))expenseResponsibleSelect.value=preservedResponsible;
   if(isAdmin&&$('#expenseEntryResponsible')&&expenseResponsibleSelect?.value)$('#expenseEntryResponsible').value=expenseResponsibleSelect.value;
   state.expenseFilterResponsibleId=expenseResponsibleSelect?.value||'';
+  if($('#expenseProjectFilter')&&state.expenseFilterProject)$('#expenseProjectFilter').value=state.expenseFilterProject;
   let activeType=state.expenseMovementType||'TODOS';
   if($('#expenseSearch'))$('#expenseSearch').value=state.expenseSearchText||'';
   $$('[data-expense-type]').forEach(b=>b.classList.toggle('active',b.dataset.expenseType===activeType));
   const getVisibleRows=()=>{
     const responsibleId=canViewAll?$('#expenseResponsible')?.value||'':'';
-    return state.expenses.filter(e=>e.expense_date<=week.end&&(!responsibleId||String(e.responsible_user_id)===responsibleId));
+    const project=isChief?$('#expenseProjectFilter')?.value||'':'';
+    return state.expenses.filter(e=>e.expense_date<=week.end&&(!responsibleId||String(e.responsible_user_id)===responsibleId)&&(!project||String(e.project||'')===project));
   };
   const amountBy=(rows,type)=>rows.filter(e=>e.movement_type===type).reduce((sum,e)=>sum+Number(e.amount),0);
   const escDate=d=>String(d||'').slice(0,10);
@@ -680,15 +796,16 @@ async function renderExpenses(root, preferredResponsibleId=''){
     root.insertAdjacentHTML('beforeend',renderResponsibleCheckerFunds(checkerFunds));
     bindCheckerFundTransferForm(root,checkerFunds);
   }
-  $('#expenseResponsible')?.addEventListener('change',()=>{state.expenseFilterResponsibleId=$('#expenseResponsible').value||'';const entry=$('#expenseEntryResponsible');if(entry)entry.value=state.expenseFilterResponsibleId;draw();});$('#expenseEntryResponsible')?.addEventListener('change',()=>{if(isAdmin){state.expenseFilterResponsibleId=$('#expenseEntryResponsible').value||'';if($('#expenseResponsible'))$('#expenseResponsible').value=state.expenseFilterResponsibleId;draw();}});$('#expenseSearch').addEventListener('input',()=>{state.expenseSearchText=$('#expenseSearch').value;draw();});
+  $('#expenseResponsible')?.addEventListener('change',()=>{state.expenseFilterResponsibleId=$('#expenseResponsible').value||'';const entry=$('#expenseEntryResponsible');if(entry)entry.value=state.expenseFilterResponsibleId;draw();});$('#expenseProjectFilter')?.addEventListener('change',()=>{state.expenseFilterProject=$('#expenseProjectFilter').value||'';draw();});$('#expenseEntryResponsible')?.addEventListener('change',()=>{if(isAdmin){state.expenseFilterResponsibleId=$('#expenseEntryResponsible').value||'';if($('#expenseResponsible'))$('#expenseResponsible').value=state.expenseFilterResponsibleId;draw();}});$('#expenseSearch').addEventListener('input',()=>{state.expenseSearchText=$('#expenseSearch').value;draw();});
   $$('[data-expense-type]').forEach(b=>b.addEventListener('click',()=>{activeType=b.dataset.expenseType;state.expenseMovementType=activeType;$$('[data-expense-type]').forEach(x=>x.classList.toggle('active',x===b));draw();}));
   $('#printExpenses').addEventListener('click',()=>window.print());
   const exportFile=async(period)=>{
     const rid=canViewAll?$('#expenseResponsible')?.value||'':'';
+    const project=isChief?$('#expenseProjectFilter')?.value||'':'';
     const button=period==='week'?$('#exportCurrentWeek'):$('#exportAllWeeks');
     const oldText=button.textContent;button.disabled=true;button.textContent='Generando…';
     try{
-      const response=await fetch(`/api/expenses/export.xlsx?period=${encodeURIComponent(period)}${rid?`&responsible_user_id=${encodeURIComponent(rid)}`:''}`,{credentials:'same-origin'});
+      const response=await fetch(`/api/expenses/export.xlsx?period=${encodeURIComponent(period)}${rid?`&responsible_user_id=${encodeURIComponent(rid)}`:''}${project?`&project=${encodeURIComponent(project)}`:''}`,{credentials:'same-origin'});
       if(!response.ok){const data=await response.json();throw new Error(data.error||'No se pudo exportar el reporte.');}
       const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=period==='week'?`PERSONAL_COBANO_SEMANA_${week.start}.xlsx`:'PERSONAL_COBANO_TODAS_LAS_SEMANAS.xlsx';a.click();URL.revokeObjectURL(url);toast(period==='week'?'Estado de cuenta de la semana descargado.':'Historial de todas las semanas descargado.');
     }catch(e){toast(e.message,'error');}finally{button.disabled=false;button.textContent=oldText;}
@@ -710,8 +827,8 @@ async function renderExpenses(root, preferredResponsibleId=''){
     };
     $('#expenseEntryResponsible')?.addEventListener('change',e=>refreshExpenseProjects(e.target.value));
     const type=$('#movementType'),category=$('#movementCategory');
-    type.addEventListener('change',()=>{const list=type.value==='INGRESO'?incomeCategories:expenseCategories;category.innerHTML=list.map(x=>`<option>${x}</option>`).join('');$('#expenseForm button[type=submit]').textContent=type.value==='INGRESO'?'＋ Guardar ingreso':'− Guardar gasto';});
-    form.addEventListener('submit',async e=>{e.preventDefault();const submit=form.querySelector('button[type=submit]');const data=new FormData(form);if(!String(data.get('project')||'').trim())return toast('Selecciona uno de los proyectos asignados al responsable.','error');const savedResponsible=isAdmin?String(data.get('responsible_user_id')||''):'';if(isAdmin&&savedResponsible)state.expenseFilterResponsibleId=savedResponsible;submit.disabled=true;try{await api('/api/expenses',{method:'POST',body:data});toast(data.get('movement_type')==='INGRESO'?'Ingreso registrado correctamente.':'Gasto registrado correctamente.');await renderExpenses(root,savedResponsible||state.expenseFilterResponsibleId);}catch(err){toast(err.message,'error');submit.disabled=false;}});
+    type?.addEventListener('change',()=>{const list=type.value==='INGRESO'?incomeCategories:expenseCategories;category.innerHTML=list.map(x=>`<option>${x}</option>`).join('');$('#expenseForm button[type=submit]').textContent=type.value==='INGRESO'?'＋ Guardar ingreso':'− Guardar gasto';});
+    form.addEventListener('submit',async e=>{e.preventDefault();const submit=form.querySelector('button[type=submit]');const data=new FormData(form);if(!isChief&&!String(data.get('project')||'').trim())return toast('Selecciona uno de los proyectos asignados al responsable.','error');const savedResponsible=isAdmin?String(data.get('responsible_user_id')||''):'';if(isAdmin&&savedResponsible)state.expenseFilterResponsibleId=savedResponsible;submit.disabled=true;try{await api('/api/expenses',{method:'POST',body:data});toast(data.get('movement_type')==='INGRESO'?'Ingreso registrado correctamente.':'Gasto registrado correctamente.');await renderExpenses(root,savedResponsible||state.expenseFilterResponsibleId);}catch(err){toast(err.message,'error');submit.disabled=false;}});
   }
   draw();
 }
@@ -735,16 +852,58 @@ async function renderTrash(root){
 
 async function renderReports(root){
   await getPersonnel();
-  const month=localDate().slice(0,7),from=month+'-01',to=localDate();
-  state.attendance=await api(`/api/attendance?from=${from}&to=${to}`);
-  const counts=Object.fromEntries(Object.keys(STATUS).map(k=>[k,0]));state.attendance.forEach(r=>counts[r.status]=(counts[r.status]||0)+1);
-  const work=counts.ASISTENCIA+counts.RETARDO;
+  const isChief=state.user.role==='jefe';
+  const filters=isChief?await api('/api/finance/filters'):null;
+  const responsibleOptions=isChief?(filters.responsibles||[]).filter(x=>x.role==='responsable').map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join(''):'';
+  const projectOptions=isChief?(filters.projects||[]).map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join(''):'';
+  const month=localDate().slice(0,7);
   root.innerHTML=`${pageHead('Reportes de asistencia','Genera concentrados quincenales y mensuales con simbología y gráficas.')}
-  <div class="panel"><div class="panel-head"><div><h3>Exportación de asistencia a Excel</h3><p>El archivo incluye asistencia diaria, resumen por trabajador, simbología y gráficas nativas de Excel.</p></div></div><div class="toolbar"><label class="field-label">Mes de consulta<input id="reportMonth" type="month" value="${month}" class="filter-select"/></label><label class="field-label">Periodo<select id="reportPeriod" class="filter-select"><option value="month">Mes completo</option><option value="q1">Primera quincena (1–15)</option><option value="q2">Segunda quincena (16–fin de mes)</option></select></label><button id="exportExcel" class="btn primary">↓ Descargar Excel</button><button id="printReport" class="btn secondary">Imprimir / Guardar PDF</button></div><div class="notice">El Excel se construye con los datos que tu usuario tiene permiso de consultar. Las asistencias y los retardos cuentan como días trabajados; los demás estatus se reportan por separado.</div></div>
-  <div class="grid stats-grid">${statCard('Días trabajados',work,'Asistencia + retardo','✓')}${statCard('Faltas',counts.FALTA,'En el periodo consultado','✕')}${statCard('Permisos e incapacidades',counts.PERMISO+counts.INCAPACIDAD,'Justificaciones registradas','P')}${statCard('Descansos y vacaciones',counts.DESCANSO+counts.VACACIONES,'Días separados del trabajo','D')}</div>
-  <div class="grid two-col"><div class="panel"><div class="panel-head"><div><h3>Distribución de estatus</h3><p>Proporción de registros del periodo actual</p></div></div><div class="chart-wrap"><canvas id="statusChart"></canvas></div></div><div class="panel"><div class="panel-head"><div><h3>Resumen por estatus</h3><p>Cantidad registrada por código</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Símbolo</th><th>Estatus</th><th>Registros</th></tr></thead><tbody>${Object.entries(STATUS).map(([k,s])=>`<tr><td><b class="symbol">${s.symbol}</b></td><td>${s.label}</td><td>${counts[k]||0}</td></tr>`).join('')}</tbody></table></div></div></div>`;
-  drawStatusChart(counts);
-  $('#exportExcel').addEventListener('click',async()=>{const m=$('#reportMonth').value;if(!m)return toast('Selecciona el mes que deseas exportar.','error');try{const period=$('#reportPeriod').value;const res=await fetch(`/api/reports/export.xlsx?month=${m}&period=${period}`,{credentials:'same-origin'});if(!res.ok){const d=await res.json();throw new Error(d.error||'No se pudo exportar.');}const blob=await res.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`PERSONAL_COBANO_ASISTENCIA_${m}_${period.toUpperCase()}.xlsx`;a.click();URL.revokeObjectURL(url);toast('Archivo Excel generado.');}catch(e){toast(e.message,'error');}});
+  <div class="panel"><div class="panel-head"><div><h3>Exportación de asistencia a Excel</h3><p>El archivo incluye asistencia diaria, resumen por trabajador, simbología y gráficas nativas de Excel.</p></div></div>
+  <div class="toolbar">
+    <label class="field-label">Mes de consulta<input id="reportMonth" type="month" value="${month}" class="filter-select"/></label>
+    <label class="field-label">Periodo<select id="reportPeriod" class="filter-select"><option value="month">Mes completo</option><option value="q1">Primera quincena (1–15)</option><option value="q2">Segunda quincena (16–fin de mes)</option></select></label>
+    ${isChief?`<label class="field-label">Responsable<select id="reportResponsible"><option value="">Todos los responsables</option>${responsibleOptions}</select></label><label class="field-label">Proyecto<select id="reportProject"><option value="">Todos los proyectos</option>${projectOptions}</select></label>`:''}
+    <button id="exportExcel" class="btn primary">↓ Descargar Excel</button><button id="printReport" class="btn secondary">Imprimir / Guardar PDF</button>
+  </div><div class="notice">El Excel se construye con los datos que tu usuario tiene permiso de consultar. Las asistencias y los retardos cuentan como días trabajados; los demás estatus se reportan por separado.</div></div>
+  <div class="grid stats-grid"><div id="reportStats"></div></div>
+  <div class="grid two-col"><div class="panel"><div class="panel-head"><div><h3>Distribución de estatus</h3><p>Proporción del periodo seleccionado</p></div></div><div class="chart-wrap"><canvas id="statusChart"></canvas></div></div><div class="panel"><div class="panel-head"><div><h3>Resumen por estatus</h3><p>Cantidad registrada por código</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Símbolo</th><th>Estatus</th><th>Registros</th></tr></thead><tbody id="reportStatusRows"></tbody></table></div></div></div>`;
+  const bounds=()=>{
+    const m=$('#reportMonth').value;
+    if(!/^\d{4}-\d{2}$/.test(m))throw new Error('Selecciona un mes válido.');
+    const [y,mo]=m.split('-').map(Number),last=new Date(Date.UTC(y,mo,0,12)).getUTCDate(),period=$('#reportPeriod').value;
+    const from=period==='q2'?`${m}-16`:`${m}-01`,to=period==='q1'?`${m}-15`:`${m}-${String(last).padStart(2,'0')}`;
+    return {from,to};
+  };
+  const filterQuery=()=>{
+    const responsible=$('#reportResponsible')?.value||'',project=$('#reportProject')?.value||'';
+    return `${responsible?`&responsible_user_id=${encodeURIComponent(responsible)}`:''}${project?`&project=${encodeURIComponent(project)}`:''}`;
+  };
+  const loadStats=async()=>{
+    try{
+      const {from,to}=bounds(),res=await api(`/api/attendance?from=${from}&to=${to}${filterQuery()}`);
+      state.attendance=Array.isArray(res)?res:[];
+      const counts=Object.fromEntries(Object.keys(STATUS).map(k=>[k,0]));
+      state.attendance.forEach(r=>counts[r.status]=(counts[r.status]||0)+1);
+      const work=counts.ASISTENCIA+counts.RETARDO;
+      $('#reportStats').innerHTML=`${statCard('Días trabajados',work,'Asistencia + retardo','✓')}${statCard('Faltas',counts.FALTA,'En el periodo consultado','✕')}${statCard('Permisos e incapacidades',counts.PERMISO+counts.INCAPACIDAD,'Justificaciones registradas','P')}${statCard('Descansos y vacaciones',counts.DESCANSO+counts.VACACIONES,'Días separados del trabajo','D')}`;
+      $('#reportStatusRows').innerHTML=Object.entries(STATUS).map(([k,s])=>`<tr><td><b class="symbol">${s.symbol}</b></td><td>${s.label}</td><td>${counts[k]||0}</td></tr>`).join('');
+      drawStatusChart(counts);
+    }catch(e){toast(e.message,'error');}
+  };
+  $('#reportMonth').addEventListener('change',loadStats);
+  $('#reportPeriod').addEventListener('change',loadStats);
+  $('#reportResponsible')?.addEventListener('change',loadStats);
+  $('#reportProject')?.addEventListener('change',loadStats);
+  await loadStats();
+  $('#exportExcel').addEventListener('click',async()=>{
+    try{
+      const m=$('#reportMonth').value;if(!m)return toast('Selecciona el mes que deseas exportar.','error');
+      const period=$('#reportPeriod').value;
+      const res=await fetch(`/api/reports/export.xlsx?month=${encodeURIComponent(m)}&period=${encodeURIComponent(period)}${filterQuery()}`,{credentials:'same-origin'});
+      if(!res.ok){const d=await res.json();throw new Error(d.error||'No se pudo exportar.');}
+      const blob=await res.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`PERSONAL_COBANO_ASISTENCIA_${m}_${period.toUpperCase()}.xlsx`;a.click();URL.revokeObjectURL(url);toast('Archivo Excel generado.');
+    }catch(e){toast(e.message,'error');}
+  });
   $('#printReport').addEventListener('click',()=>window.print());
 }
 function drawStatusChart(counts){state.charts.forEach(c=>c.destroy());state.charts=[];const el=$('#statusChart');if(!el||!window.Chart)return;const keys=Object.keys(STATUS);const chart=new Chart(el,{type:'doughnut',data:{labels:keys.map(k=>STATUS[k].label),datasets:[{data:keys.map(k=>counts[k]||0),backgroundColor:['#4d9b72','#c44747','#d88b3a','#547fbd','#8a70b5','#9aa4af','#269b91'],borderWidth:2,borderColor:'#fff'}]},options:{maintainAspectRatio:false,plugins:{legend:{position:'bottom',labels:{boxWidth:10,font:{size:10}}}}}});state.charts.push(chart);}
@@ -752,7 +911,7 @@ async function renderUsers(root){
   const isAdmin=state.user.role==='admin';
   state.users=await api('/api/users');
   const responsibleUsers=state.users.filter(u=>u.role==='responsable'&&u.active&&!u.deleted_at);
-  const roleOptions=isAdmin?`<option value="responsable">Responsable</option><option value="personal_admin">Administrador de personal</option><option value="consulta">Consulta autorizada</option><option value="checador">Checador</option><option value="admin">Administrador principal</option>`:`<option value="checador" selected>Checador de mis proyectos</option>`;
+  const roleOptions=isAdmin?`<option value="responsable">Responsable</option><option value="jefe">Jefe</option><option value="personal_admin">Administrador de personal</option><option value="consulta">Consulta autorizada</option><option value="checador">Checador</option><option value="admin">Administrador general</option>`:`<option value="checador" selected>Checador de mis proyectos</option>`;
   root.innerHTML=`${pageHead('Usuarios y permisos',isAdmin?'Crea responsables con sus proyectos y cuentas de checador por proyecto.':'Crea cuentas de checador para tus proyectos y consulta los dispositivos que tienes asignados.')}
   <div class="panel"><div class="panel-head"><div><h3>Crear cuenta de acceso</h3><p>${isAdmin?'Al crear un responsable registra aquí todos sus proyectos. Al crear un checador, selecciona los proyectos que podrá revisar.':'Crea una cuenta de checador y asígnale uno o varios de tus proyectos.'}</p></div></div>
   <form id="userForm" class="form-grid">
