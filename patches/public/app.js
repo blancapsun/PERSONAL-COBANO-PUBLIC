@@ -788,16 +788,58 @@ async function renderTrash(root){
 
 async function renderReports(root){
   await getPersonnel();
-  const month=localDate().slice(0,7),from=month+'-01',to=localDate();
-  state.attendance=await api(`/api/attendance?from=${from}&to=${to}`);
-  const counts=Object.fromEntries(Object.keys(STATUS).map(k=>[k,0]));state.attendance.forEach(r=>counts[r.status]=(counts[r.status]||0)+1);
-  const work=counts.ASISTENCIA+counts.RETARDO;
+  const isChief=state.user.role==='jefe';
+  const filters=isChief?await api('/api/finance/filters'):null;
+  const responsibleOptions=isChief?(filters.responsibles||[]).filter(x=>x.role==='responsable').map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join(''):'';
+  const projectOptions=isChief?(filters.projects||[]).map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join(''):'';
+  const month=localDate().slice(0,7);
   root.innerHTML=`${pageHead('Reportes de asistencia','Genera concentrados quincenales y mensuales con simbología y gráficas.')}
-  <div class="panel"><div class="panel-head"><div><h3>Exportación de asistencia a Excel</h3><p>El archivo incluye asistencia diaria, resumen por trabajador, simbología y gráficas nativas de Excel.</p></div></div><div class="toolbar"><label class="field-label">Mes de consulta<input id="reportMonth" type="month" value="${month}" class="filter-select"/></label><label class="field-label">Periodo<select id="reportPeriod" class="filter-select"><option value="month">Mes completo</option><option value="q1">Primera quincena (1–15)</option><option value="q2">Segunda quincena (16–fin de mes)</option></select></label><button id="exportExcel" class="btn primary">↓ Descargar Excel</button><button id="printReport" class="btn secondary">Imprimir / Guardar PDF</button></div><div class="notice">El Excel se construye con los datos que tu usuario tiene permiso de consultar. Las asistencias y los retardos cuentan como días trabajados; los demás estatus se reportan por separado.</div></div>
-  <div class="grid stats-grid">${statCard('Días trabajados',work,'Asistencia + retardo','✓')}${statCard('Faltas',counts.FALTA,'En el periodo consultado','✕')}${statCard('Permisos e incapacidades',counts.PERMISO+counts.INCAPACIDAD,'Justificaciones registradas','P')}${statCard('Descansos y vacaciones',counts.DESCANSO+counts.VACACIONES,'Días separados del trabajo','D')}</div>
-  <div class="grid two-col"><div class="panel"><div class="panel-head"><div><h3>Distribución de estatus</h3><p>Proporción de registros del periodo actual</p></div></div><div class="chart-wrap"><canvas id="statusChart"></canvas></div></div><div class="panel"><div class="panel-head"><div><h3>Resumen por estatus</h3><p>Cantidad registrada por código</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Símbolo</th><th>Estatus</th><th>Registros</th></tr></thead><tbody>${Object.entries(STATUS).map(([k,s])=>`<tr><td><b class="symbol">${s.symbol}</b></td><td>${s.label}</td><td>${counts[k]||0}</td></tr>`).join('')}</tbody></table></div></div></div>`;
-  drawStatusChart(counts);
-  $('#exportExcel').addEventListener('click',async()=>{const m=$('#reportMonth').value;if(!m)return toast('Selecciona el mes que deseas exportar.','error');try{const period=$('#reportPeriod').value;const res=await fetch(`/api/reports/export.xlsx?month=${m}&period=${period}`,{credentials:'same-origin'});if(!res.ok){const d=await res.json();throw new Error(d.error||'No se pudo exportar.');}const blob=await res.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`PERSONAL_COBANO_ASISTENCIA_${m}_${period.toUpperCase()}.xlsx`;a.click();URL.revokeObjectURL(url);toast('Archivo Excel generado.');}catch(e){toast(e.message,'error');}});
+  <div class="panel"><div class="panel-head"><div><h3>Exportación de asistencia a Excel</h3><p>El archivo incluye asistencia diaria, resumen por trabajador, simbología y gráficas nativas de Excel.</p></div></div>
+  <div class="toolbar">
+    <label class="field-label">Mes de consulta<input id="reportMonth" type="month" value="${month}" class="filter-select"/></label>
+    <label class="field-label">Periodo<select id="reportPeriod" class="filter-select"><option value="month">Mes completo</option><option value="q1">Primera quincena (1–15)</option><option value="q2">Segunda quincena (16–fin de mes)</option></select></label>
+    ${isChief?`<label class="field-label">Responsable<select id="reportResponsible"><option value="">Todos los responsables</option>${responsibleOptions}</select></label><label class="field-label">Proyecto<select id="reportProject"><option value="">Todos los proyectos</option>${projectOptions}</select></label>`:''}
+    <button id="exportExcel" class="btn primary">↓ Descargar Excel</button><button id="printReport" class="btn secondary">Imprimir / Guardar PDF</button>
+  </div><div class="notice">El Excel se construye con los datos que tu usuario tiene permiso de consultar. Las asistencias y los retardos cuentan como días trabajados; los demás estatus se reportan por separado.</div></div>
+  <div class="grid stats-grid"><div id="reportStats"></div></div>
+  <div class="grid two-col"><div class="panel"><div class="panel-head"><div><h3>Distribución de estatus</h3><p>Proporción del periodo seleccionado</p></div></div><div class="chart-wrap"><canvas id="statusChart"></canvas></div></div><div class="panel"><div class="panel-head"><div><h3>Resumen por estatus</h3><p>Cantidad registrada por código</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Símbolo</th><th>Estatus</th><th>Registros</th></tr></thead><tbody id="reportStatusRows"></tbody></table></div></div></div>`;
+  const bounds=()=>{
+    const m=$('#reportMonth').value;
+    if(!/^\\d{4}-\\d{2}$/.test(m))throw new Error('Selecciona un mes válido.');
+    const [y,mo]=m.split('-').map(Number),last=new Date(Date.UTC(y,mo,0,12)).getUTCDate(),period=$('#reportPeriod').value;
+    const from=period==='q2'?`${m}-16`:`${m}-01`,to=period==='q1'?`${m}-15`:`${m}-${String(last).padStart(2,'0')}`;
+    return {from,to};
+  };
+  const filterQuery=()=>{
+    const responsible=$('#reportResponsible')?.value||'',project=$('#reportProject')?.value||'';
+    return `${responsible?`&responsible_user_id=${encodeURIComponent(responsible)}`:''}${project?`&project=${encodeURIComponent(project)}`:''}`;
+  };
+  const loadStats=async()=>{
+    try{
+      const {from,to}=bounds(),res=await api(`/api/attendance?from=${from}&to=${to}${filterQuery()}`);
+      state.attendance=Array.isArray(res)?res:[];
+      const counts=Object.fromEntries(Object.keys(STATUS).map(k=>[k,0]));
+      state.attendance.forEach(r=>counts[r.status]=(counts[r.status]||0)+1);
+      const work=counts.ASISTENCIA+counts.RETARDO;
+      $('#reportStats').innerHTML=`${statCard('Días trabajados',work,'Asistencia + retardo','✓')}${statCard('Faltas',counts.FALTA,'En el periodo consultado','✕')}${statCard('Permisos e incapacidades',counts.PERMISO+counts.INCAPACIDAD,'Justificaciones registradas','P')}${statCard('Descansos y vacaciones',counts.DESCANSO+counts.VACACIONES,'Días separados del trabajo','D')}`;
+      $('#reportStatusRows').innerHTML=Object.entries(STATUS).map(([k,s])=>`<tr><td><b class="symbol">${s.symbol}</b></td><td>${s.label}</td><td>${counts[k]||0}</td></tr>`).join('');
+      drawStatusChart(counts);
+    }catch(e){toast(e.message,'error');}
+  };
+  $('#reportMonth').addEventListener('change',loadStats);
+  $('#reportPeriod').addEventListener('change',loadStats);
+  $('#reportResponsible')?.addEventListener('change',loadStats);
+  $('#reportProject')?.addEventListener('change',loadStats);
+  await loadStats();
+  $('#exportExcel').addEventListener('click',async()=>{
+    try{
+      const m=$('#reportMonth').value;if(!m)return toast('Selecciona el mes que deseas exportar.','error');
+      const period=$('#reportPeriod').value;
+      const res=await fetch(`/api/reports/export.xlsx?month=${encodeURIComponent(m)}&period=${encodeURIComponent(period)}${filterQuery()}`,{credentials:'same-origin'});
+      if(!res.ok){const d=await res.json();throw new Error(d.error||'No se pudo exportar.');}
+      const blob=await res.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`PERSONAL_COBANO_ASISTENCIA_${m}_${period.toUpperCase()}.xlsx`;a.click();URL.revokeObjectURL(url);toast('Archivo Excel generado.');
+    }catch(e){toast(e.message,'error');}
+  });
   $('#printReport').addEventListener('click',()=>window.print());
 }
 function drawStatusChart(counts){state.charts.forEach(c=>c.destroy());state.charts=[];const el=$('#statusChart');if(!el||!window.Chart)return;const keys=Object.keys(STATUS);const chart=new Chart(el,{type:'doughnut',data:{labels:keys.map(k=>STATUS[k].label),datasets:[{data:keys.map(k=>counts[k]||0),backgroundColor:['#4d9b72','#c44747','#d88b3a','#547fbd','#8a70b5','#9aa4af','#269b91'],borderWidth:2,borderColor:'#fff'}]},options:{maintainAspectRatio:false,plugins:{legend:{position:'bottom',labels:{boxWidth:10,font:{size:10}}}}}});state.charts.push(chart);}
