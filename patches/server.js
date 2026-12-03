@@ -95,7 +95,7 @@ const ROLES = ['admin', 'personal_admin', 'jefe', 'responsable', 'consulta', 'ch
 const asyncRoute = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const isAdmin = u => u.role === 'admin';
 const canViewAllExpenses = u => isAdmin(u) || u.role === 'jefe' || u.can_view_all_expenses === true;
-const canDownloadReceipts = u => isAdmin(u) || u.can_download_receipts === true || u.role === 'responsable';
+const canDownloadReceipts = u => isAdmin(u) || u.role === 'jefe' || u.can_download_receipts === true || u.role === 'responsable';
 const cleanUser = u => ({
   id: Number(u.id), name: u.name, email: u.email, role: u.role,
   can_view_all_expenses: !!u.can_view_all_expenses,
@@ -145,7 +145,7 @@ async function sendPushToUser(userId) {
   if (!webPushReady) return;
   const result = await pool.query(`SELECT s.id,s.subscription
     FROM push_subscriptions s JOIN users u ON u.id=s.user_id
-    WHERE s.user_id=$1 AND u.role IN ('admin','personal_admin','jefe') AND u.active=TRUE AND u.deleted_at IS NULL`, [Number(userId)]);
+    WHERE s.user_id=$1 AND u.role IN ('admin','personal_admin','jefe','responsable') AND u.active=TRUE AND u.deleted_at IS NULL`, [Number(userId)]);
   const payload = JSON.stringify({
     title: 'PERSONAL CÓBANO',
     body: 'Tienes un nuevo aviso administrativo. Abre la aplicación para consultar los detalles.',
@@ -1660,7 +1660,7 @@ app.get('/api/expenses/export.xlsx', auth, asyncRoute(async (req, res) => {
   const currentWeek = saturdayToFridayRange(mexicoTodayISO());
   // Load every movement through the closing Friday. listExpenseMovements applies the authenticated user's scope.
   // Historical rows before the selected week are needed to calculate the opening balance correctly.
-  const rows = await listExpenseMovements(req.user, { to: currentWeek.to, responsible_user_id: req.query.responsible_user_id });
+  const rows = await listExpenseMovements(req.user, { to: currentWeek.to, responsible_user_id: req.query.responsible_user_id, project:req.query.project });
   let from = currentWeek.from;
   let to = currentWeek.to;
   let reportLabel = 'SEMANA ACTUAL';
@@ -1672,8 +1672,8 @@ app.get('/api/expenses/export.xlsx', auth, asyncRoute(async (req, res) => {
     }
   }
   const globalScope = canViewAllExpenses(req.user);
-  const globalReport = globalScope && !req.query.responsible_user_id;
-  let responsibleSql = `SELECT id,name FROM users WHERE role='responsable' AND active=TRUE`;
+  const globalReport = globalScope && !req.query.responsible_user_id && !req.query.project;
+  let responsibleSql = `SELECT id,name FROM users WHERE role IN ('responsable','jefe') AND active=TRUE AND deleted_at IS NULL`;
   const responsibleArgs = [];
   if (!globalScope) {
     responsibleSql += ' AND id=$1';
@@ -1681,8 +1681,17 @@ app.get('/api/expenses/export.xlsx', auth, asyncRoute(async (req, res) => {
   } else if (req.query.responsible_user_id) {
     const rid = Number(req.query.responsible_user_id);
     if (!Number.isInteger(rid) || rid <= 0) return res.status(400).json({ error: 'Responsable inválido.' });
+    if(req.user.role==='jefe'){
+      const permitted=(await pool.query("SELECT id FROM users WHERE id=$1 AND role IN ('responsable','jefe') AND active=TRUE AND deleted_at IS NULL",[rid])).rows[0];
+      if(!permitted)return res.status(403).json({error:'Filtro de responsable no válido.'});
+    }
     responsibleSql += ' AND id=$1';
     responsibleArgs.push(rid);
+  }
+  if(req.query.project){
+    const project=String(req.query.project).trim();
+    if(project.length>120)return res.status(400).json({error:'Proyecto inválido.'});
+    rows.splice(0,rows.length,...rows.filter(x=>String(x.project||'')===project));
   }
   responsibleSql += ' ORDER BY name';
   const responsibles = (await pool.query(responsibleSql, responsibleArgs)).rows.map(u => ({ id: Number(u.id), name: u.name }));
@@ -1809,10 +1818,10 @@ app.delete('/api/trash/:type/:id', auth, only('admin','personal_admin','jefe','r
 }));
 
 
-app.get('/api/push/config', auth, only('admin','personal_admin'), (req,res)=>{
+app.get('/api/push/config', auth, only('admin','personal_admin','jefe','responsable'), (req,res)=>{
   res.json({ enabled: webPushReady, publicKey: webPushReady ? webPushPublicKey : '' });
 });
-app.post('/api/push/subscribe', auth, only('admin','personal_admin'), asyncRoute(async(req,res)=>{
+app.post('/api/push/subscribe', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   if(!webPushReady)return res.status(503).json({error:'Las notificaciones push no están disponibles en este momento.'});
   const sub=req.body||{}, endpoint=String(sub.endpoint||'').trim();
   const p256dh=String(sub.keys?.p256dh||''), authKey=String(sub.keys?.auth||'');
@@ -1826,7 +1835,7 @@ app.post('/api/push/subscribe', auth, only('admin','personal_admin'), asyncRoute
     [req.user.id,endpoint,JSON.stringify(subscription),String(req.get('user-agent')||'').slice(0,500)]);
   res.status(201).json({ok:true});
 }));
-app.post('/api/push/unsubscribe', auth, only('admin','personal_admin'), asyncRoute(async(req,res)=>{
+app.post('/api/push/unsubscribe', auth, only('admin','personal_admin','jefe','responsable'), asyncRoute(async(req,res)=>{
   const endpoint=String(req.body?.endpoint||'').trim();
   if(!endpoint)return res.status(400).json({error:'Falta identificar este dispositivo.'});
   await pool.query('DELETE FROM push_subscriptions WHERE user_id=$1 AND endpoint=$2',[req.user.id,endpoint]);
@@ -1845,14 +1854,14 @@ app.patch('/api/notifications/:id/read',auth,asyncRoute(async(req,res)=>{
   else return res.status(403).json({error:'No tienes permiso para marcar este aviso.'});
   res.json({ok:true});
 }));
-app.patch('/api/notifications/:id/resolve',auth,only('admin','personal_admin'),asyncRoute(async(req,res)=>{
+app.patch('/api/notifications/:id/resolve',auth,only('admin','personal_admin','jefe'),asyncRoute(async(req,res)=>{
   const id=Number(req.params.id);if(!Number.isInteger(id)||id<=0)return res.status(400).json({error:'Aviso inválido.'});
   const r=await pool.query("UPDATE notifications SET resolved_at=COALESCE(resolved_at,NOW()),resolved_by=$2,read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND user_id=$2 AND resolved_at IS NULL RETURNING id",[id,req.user.id]);
   if(!r.rowCount)return res.status(404).json({error:'El aviso ya fue atendido o no pertenece a tu cuenta.'});
   await audit(req.user.id,'MARCAR_AVISO_ATENDIDO','notifications',id,'Atendido desde el panel administrativo');
   res.json({ok:true});
 }));
-app.post('/api/notifications/read-all', auth, only('admin','personal_admin'), asyncRoute(async(req,res)=>{
+app.post('/api/notifications/read-all', auth, only('admin','personal_admin','jefe'), asyncRoute(async(req,res)=>{
   await pool.query('UPDATE notifications SET read_at=COALESCE(read_at,NOW()) WHERE user_id=$1 AND resolved_at IS NULL',[req.user.id]);
   res.json({ok:true});
 }));
