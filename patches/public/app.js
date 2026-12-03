@@ -578,12 +578,19 @@ async function renderExpenses(root, preferredResponsibleId=''){
   const incomeCategories=['Fondo recibido','Anticipo','Reembolso','Devolución','Otro ingreso'];
   const expenseCategories=['Combustible','Alimentación','Hospedaje','Transporte','Herramientas','Materiales','Mantenimiento','Papelería','Otros'];
   const weekLabel=`${prettyDate(week.start)} – ${prettyDate(week.end)}`;
+  const responsibleMode=state.user.role==='responsable';
+  const sharedCheckers=responsibleMode?(checkerFunds.checkers||[]).filter(x=>Number(x.total_received||0)>0):[];
+  const sharedFundsMarkup=responsibleMode?`<div class="expense-shared-block">
+    <div class="expense-shared-heading"><span>COMPARTIDO CON CHECADORES</span><b>${money(checkerFunds.total_available||0)} disponible</b></div>
+    <div class="expense-shared-list">${sharedCheckers.length?sharedCheckers.map(x=>`<div class="expense-shared-item"><div class="expense-shared-person"><b>${esc(x.name)}</b><small>Recibió ${money(x.total_received)} · Gastó ${money(x.total_spent)}</small></div><div class="expense-shared-balance"><b>${money(x.available)}</b><small>restante</small></div></div>`).join(''):'<div class="expense-shared-empty">Todavía no has compartido fondos con ningún checador.</div>'}</div>
+  </div>`:'';
   root.innerHTML=`${pageHead('Finanzas','Control semanal de ingresos, gastos y saldo por responsable.',`<button class="btn primary small" id="exportCurrentWeek">↓ Descargar semana actual</button><button class="btn secondary small" id="exportAllWeeks">↓ Descargar todas las semanas</button>`)}
     <div class="expense-week-banner"><div><span>PERIODO DE CONTROL</span><strong id="expenseWeekRange">${weekLabel}</strong><small>La semana comienza el sábado y cierra el viernes. El sábado siguiente inicia un nuevo periodo.</small></div><div class="week-calendar-icon">▦</div></div>
     <div class="expense-hero panel">
       <div class="expense-hero-top"><div><span class="expense-eyebrow">SALDO ACUMULADO AL CIERRE DE LA SEMANA</span><p class="expense-hero-note">Ingresos recibidos menos gastos registrados desde el inicio del control</p></div><span class="expense-wallet-icon">＄</span></div>
       <div class="expense-balance" id="expenseBalance">${money(0)}</div>
       <div class="expense-balance-caption" id="expenseBalanceCaption">Calculando saldo…</div>
+      ${sharedFundsMarkup}
       <div class="expense-summary-row"><div><span>INGRESOS DE LA SEMANA</span><b class="income-text" id="expenseWeekIncome">${money(0)}</b></div><div><span>GASTOS DE LA SEMANA</span><b class="egress-text" id="expenseWeekEgress">${money(0)}</b></div><div><span>SALDO DE LA SEMANA</span><b id="expenseWeekNet">${money(0)}</b></div></div>
     </div>
     <div class="expense-filters panel">
@@ -641,16 +648,16 @@ async function renderExpenses(root, preferredResponsibleId=''){
     const allRows=getVisibleRows();
     const weekRows=allRows.filter(e=>e.expense_date>=week.start&&e.expense_date<=week.end);
     const responsibleMode=state.user.role==='responsable';
-    const directRows=responsibleMode?allRows.filter(e=>!e.checker_user_id):allRows;
-    const directWeekRows=responsibleMode?weekRows.filter(e=>!e.checker_user_id):weekRows;
+    // Consolidated balance: transfers are internal allocations, not expenses.
+    // Every actual checker expense is already present in allRows and reduces the total once.
     const weekIncome=amountBy(weekRows,'INGRESO');
-    const weekTransfers=responsibleMode?(checkerFunds.transfers||[]).filter(t=>t.transfer_date>=week.start&&t.transfer_date<=week.end).reduce((n,t)=>n+Number(t.amount),0):0;
-    const weekEgress=amountBy(directWeekRows,'EGRESO')+weekTransfers,weekNet=weekIncome-weekEgress;
-    const totalIncome=amountBy(directRows,'INGRESO');
-    const totalEgress=amountBy(directRows,'EGRESO')+(responsibleMode?Number(checkerFunds.total_assigned||0):0);
+    const weekEgress=amountBy(weekRows,'EGRESO');
+    const weekNet=weekIncome-weekEgress;
+    const totalIncome=amountBy(allRows,'INGRESO');
+    const totalEgress=amountBy(allRows,'EGRESO');
     const balance=totalIncome-totalEgress;
     $('#expenseBalance').textContent=money(balance);$('#expenseBalance').className=`expense-balance ${balance<0?'negative':'positive'}`;
-    $('#expenseBalanceCaption').textContent=responsibleMode?`Disponible después de tus gastos propios y fondos entregados. Queda en checadores: ${money(checkerFunds.total_available||0)}.`:!allRows.length?'Aún no hay movimientos. Registra un ingreso o gasto para comenzar.':balance<0?`Saldo negativo de ${money(Math.abs(balance))}. Se ha utilizado dinero propio o falta registrar un ingreso.`:`Disponible: ${money(balance)}. Los ingresos recibidos superan los gastos.`;
+    $('#expenseBalanceCaption').textContent=responsibleMode?`Total consolidado: incluye ${money(checkerFunds.total_available||0)} que sigue disponible en checadores. Cada gasto reduce este total una sola vez.`:!allRows.length?'Aún no hay movimientos. Registra un ingreso o gasto para comenzar.':balance<0?`Saldo negativo de ${money(Math.abs(balance))}. Se ha utilizado dinero propio o falta registrar un ingreso.`:`Disponible: ${money(balance)}. Los ingresos recibidos superan los gastos.`;
     $('#expenseWeekIncome').textContent=money(weekIncome);$('#expenseWeekEgress').textContent=money(weekEgress);$('#expenseWeekNet').textContent=money(weekNet);$('#expenseWeekNet').className=weekNet<0?'egress-text':'income-text';
     const groupMap=new Map();
     allRows.forEach(e=>{
@@ -661,7 +668,7 @@ async function renderExpenses(root, preferredResponsibleId=''){
     });
     const groups=[...groupMap.values()].sort((a,b)=>a.name.localeCompare(b.name));
     if(canViewAll){$('#responsibleExpenseRows').innerHTML=groups.length?groups.map(g=>`<tr><td><b>${esc(g.name)}</b></td><td class="income-text">${money(g.weekIncome)}</td><td class="egress-text">${money(g.weekEgress)}</td><td class="${g.income-g.egress<0?'egress-text':'income-text'}"><b>${money(g.income-g.egress)}</b></td></tr>`).join(''):emptyRow(4);}
-    else {$('#myExpenseSummary').innerHTML=`<div><b>${money(weekIncome)}</b>Ingresos de la semana</div><div><b>${money(weekEgress)}</b>Salidas y fondos asignados esta semana</div><div><b>${responsibleMode?money(checkerFunds.total_spent||0):money(0)}</b>Gastos comprobados por checadores</div><div><b class="${balance<0?'egress-text':'income-text'}">${money(balance)}</b>Saldo del responsable</div>`;}
+    else {$('#myExpenseSummary').innerHTML=`<div><b>${money(weekIncome)}</b>Ingresos de la semana</div><div><b>${money(weekEgress)}</b>Gastos de la semana</div><div><b>${responsibleMode?money(checkerFunds.total_spent||0):money(0)}</b>Gastos comprobados por checadores</div><div><b class="${balance<0?'egress-text':'income-text'}">${money(balance)}</b>Saldo total consolidado</div>`;}
     updateCharts(weekRows,groups);
     const q=$('#expenseSearch').value.toLowerCase();
     const rows=weekRows.filter(e=>(activeType==='TODOS'||e.movement_type===activeType)&&`${e.project||''} ${e.category} ${e.description} ${e.responsible_name||''}`.toLowerCase().includes(q));
@@ -670,7 +677,7 @@ async function renderExpenses(root, preferredResponsibleId=''){
   };
   if(checkerFunds){
     // Insertar el panel antes de enlazar los controles de entrega.
-    root.insertAdjacentHTML('afterbegin',renderResponsibleCheckerFunds(checkerFunds));
+    root.insertAdjacentHTML('beforeend',renderResponsibleCheckerFunds(checkerFunds));
     bindCheckerFundTransferForm(root,checkerFunds);
   }
   $('#expenseResponsible')?.addEventListener('change',()=>{state.expenseFilterResponsibleId=$('#expenseResponsible').value||'';const entry=$('#expenseEntryResponsible');if(entry)entry.value=state.expenseFilterResponsibleId;draw();});$('#expenseEntryResponsible')?.addEventListener('change',()=>{if(isAdmin){state.expenseFilterResponsibleId=$('#expenseEntryResponsible').value||'';if($('#expenseResponsible'))$('#expenseResponsible').value=state.expenseFilterResponsibleId;draw();}});$('#expenseSearch').addEventListener('input',()=>{state.expenseSearchText=$('#expenseSearch').value;draw();});
