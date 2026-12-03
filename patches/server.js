@@ -1986,6 +1986,101 @@ app.get('/api/audit', auth, only('admin'), asyncRoute(async (req, res) => {
   res.json(r.rows);
 }));
 
+// Reinicio total protegido: primero debe descargarse el respaldo completo, incluidos los archivos privados.
+app.get('/api/admin/reset/backup',auth,only('admin'),asyncRoute(async(req,res)=>{
+  const queries={
+    users:"SELECT id,name,email,password_hash,role,can_view_all_expenses,can_download_receipts,can_approve_expenses,can_register_expenses,active,checker_owner_id,deleted_at,created_at FROM users ORDER BY id",
+    user_project_assignments:"SELECT * FROM user_project_assignments ORDER BY id",
+    responsible_projects:"SELECT * FROM responsible_projects ORDER BY id",
+    personnel:"SELECT * FROM personnel ORDER BY id",
+    personnel_status_periods:"SELECT * FROM personnel_status_periods ORDER BY id",
+    personnel_transfers:"SELECT * FROM personnel_transfers ORDER BY id",
+    attendance:"SELECT * FROM attendance ORDER BY id",
+    expenses:"SELECT * FROM expenses ORDER BY id",
+    checker_fund_transfers:"SELECT * FROM checker_fund_transfers ORDER BY id",
+    notifications:"SELECT * FROM notifications ORDER BY id",
+    audit_log:"SELECT * FROM audit_log ORDER BY id"
+  };
+  const tables={};
+  for(const [name,sql] of Object.entries(queries))tables[name]=(await pool.query(sql)).rows;
+  const fileRows=(await pool.query(`
+    SELECT photo_path AS path FROM personnel WHERE photo_path IS NOT NULL
+    UNION SELECT imss_document_path FROM personnel WHERE imss_document_path IS NOT NULL
+    UNION SELECT tax_certificate_path FROM personnel WHERE tax_certificate_path IS NOT NULL
+    UNION SELECT ine_front_path FROM personnel WHERE ine_front_path IS NOT NULL
+    UNION SELECT ine_back_path FROM personnel WHERE ine_back_path IS NOT NULL
+    UNION SELECT receipt_path FROM expenses WHERE receipt_path IS NOT NULL
+  `)).rows;
+  const keys=[...new Set(fileRows.map(x=>x.path).filter(Boolean))];
+  const storageFiles=[];
+  let totalBytes=0;
+  for(const key of keys){
+    const obj=await getObject(key);
+    if(!obj)throw Object.assign(new Error('No se pudo respaldar el archivo privado '+key+'. El reinicio fue cancelado.'),{status:409});
+    totalBytes+=obj.buffer.length;
+    if(totalBytes>80*1024*1024)throw Object.assign(new Error('El respaldo de archivos supera 80 MB. Descarga los documentos por separado antes de reiniciar.'),{status:413});
+    storageFiles.push({path:key,content_type:obj.contentType,base64:obj.buffer.toString('base64')});
+  }
+  const backup={
+    product:'PERSONAL CÓBANO',
+    backup_version:1,
+    created_at:new Date().toISOString(),
+    created_by:{id:Number(req.user.id),name:req.user.name,email:req.user.email},
+    note:'Respaldo completo de datos y archivos privados. Contiene información personal y documentos confidenciales; guárdalo en un lugar cifrado y con acceso restringido.',
+    tables,storage_files:storageFiles
+  };
+  const body=JSON.stringify(backup);
+  const filename='PERSONAL_COBANO_RESPALDO_'+mexicoTodayISO()+'.json';
+  res.setHeader('Content-Type','application/json; charset=utf-8');
+  res.setHeader('Content-Disposition','attachment; filename="'+filename+'"');
+  res.setHeader('Cache-Control','private, no-store, max-age=0');
+  res.send(body);
+}));
+
+app.post('/api/admin/reset',auth,only('admin'),asyncRoute(async(req,res)=>{
+  if(String(req.body?.confirmation||'')!=='REINICIAR PERSONAL CÓBANO')
+    return res.status(400).json({error:'Escribe exactamente REINICIAR PERSONAL CÓBANO para confirmar.'});
+  if(req.body?.backup_confirmed!==true)
+    return res.status(400).json({error:'Primero descarga y guarda el respaldo completo.'});
+  const adminId=Number(req.user.id);
+  const paths=(await pool.query(`
+    SELECT photo_path AS path FROM personnel WHERE photo_path IS NOT NULL
+    UNION SELECT imss_document_path FROM personnel WHERE imss_document_path IS NOT NULL
+    UNION SELECT tax_certificate_path FROM personnel WHERE tax_certificate_path IS NOT NULL
+    UNION SELECT ine_front_path FROM personnel WHERE ine_front_path IS NOT NULL
+    UNION SELECT ine_back_path FROM personnel WHERE ine_back_path IS NOT NULL
+    UNION SELECT receipt_path FROM expenses WHERE receipt_path IS NOT NULL
+  `)).rows.map(x=>x.path).filter(Boolean);
+  const client=await pool.connect();
+  const counts={};
+  try{
+    await client.query('BEGIN');
+    const current=(await client.query("SELECT id FROM users WHERE id=$1 AND role='admin' AND active=TRUE AND deleted_at IS NULL FOR UPDATE",[adminId])).rows[0];
+    if(!current)throw Object.assign(new Error('La cuenta de Administrador general ya no está activa.'),{status:403});
+    for(const table of [
+      'notifications','audit_log','expenses','checker_fund_transfers','attendance',
+      'personnel_status_periods','personnel_transfers','personnel','user_project_assignments',
+      'responsible_projects','push_subscriptions'
+    ]){
+      const result=await client.query('DELETE FROM '+table);
+      counts[table]=result.rowCount;
+    }
+    await client.query('UPDATE users SET checker_owner_id=NULL WHERE checker_owner_id IS NOT NULL');
+    const removed=await client.query('DELETE FROM users WHERE id<>$1',[adminId]);
+    counts.users=removed.rowCount;
+    await client.query("UPDATE users SET role='admin',active=TRUE,deleted_at=NULL,checker_owner_id=NULL,can_view_all_expenses=TRUE,can_download_receipts=TRUE,can_approve_expenses=TRUE,can_register_expenses=FALSE WHERE id=$1",[adminId]);
+    await client.query('COMMIT');
+  }catch(e){
+    await client.query('ROLLBACK').catch(()=>{});
+    if(e.status)return res.status(e.status).json({error:e.message});
+    throw e;
+  }finally{client.release();}
+  const cleanup=await Promise.allSettled([...new Set(paths)].map(key=>deleteObject(key)));
+  const storageErrors=cleanup.filter(x=>x.status==='rejected').length;
+  await audit(adminId,'REINICIO_TOTAL','system',null,'Datos operativos eliminados; cuenta principal conservada.');
+  res.json({ok:true,counts,storage_files_removed:cleanup.length-storageErrors,storage_cleanup_errors:storageErrors,kept_admin:true});
+}));
+
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 app.use((err, req, res, next) => {
   console.error(err);
