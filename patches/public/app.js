@@ -532,10 +532,17 @@ async function renderExpenses(root, preferredResponsibleId=''){
   const draw=()=>{
     const allRows=getVisibleRows();
     const weekRows=allRows.filter(e=>e.expense_date>=week.start&&e.expense_date<=week.end);
-    const weekIncome=amountBy(weekRows,'INGRESO'),weekEgress=amountBy(weekRows,'EGRESO'),weekNet=weekIncome-weekEgress;
-    const totalIncome=amountBy(allRows,'INGRESO'),totalEgress=amountBy(allRows,'EGRESO'),balance=totalIncome-totalEgress;
+    const responsibleMode=state.user.role==='responsable';
+    const directRows=responsibleMode?allRows.filter(e=>!e.checker_user_id):allRows;
+    const directWeekRows=responsibleMode?weekRows.filter(e=>!e.checker_user_id):weekRows;
+    const weekIncome=amountBy(weekRows,'INGRESO');
+    const weekTransfers=responsibleMode?(checkerFunds.transfers||[]).filter(t=>t.transfer_date>=week.start&&t.transfer_date<=week.end).reduce((n,t)=>n+Number(t.amount),0):0;
+    const weekEgress=amountBy(directWeekRows,'EGRESO')+weekTransfers,weekNet=weekIncome-weekEgress;
+    const totalIncome=amountBy(directRows,'INGRESO');
+    const totalEgress=amountBy(directRows,'EGRESO')+(responsibleMode?Number(checkerFunds.total_assigned||0):0);
+    const balance=totalIncome-totalEgress;
     $('#expenseBalance').textContent=money(balance);$('#expenseBalance').className=`expense-balance ${balance<0?'negative':'positive'}`;
-    $('#expenseBalanceCaption').textContent=!allRows.length?'Aún no hay movimientos. Registra un ingreso o gasto para comenzar.':balance<0?`Saldo negativo de ${money(Math.abs(balance))}. Se ha utilizado dinero propio o falta registrar un ingreso.`:`Disponible: ${money(balance)}. Los ingresos recibidos superan los gastos.`;
+    $('#expenseBalanceCaption').textContent=responsibleMode?`Disponible después de tus gastos propios y fondos entregados. Queda en checadores: ${money(checkerFunds.total_available||0)}.`:!allRows.length?'Aún no hay movimientos. Registra un ingreso o gasto para comenzar.':balance<0?`Saldo negativo de ${money(Math.abs(balance))}. Se ha utilizado dinero propio o falta registrar un ingreso.`:`Disponible: ${money(balance)}. Los ingresos recibidos superan los gastos.`;
     $('#expenseWeekIncome').textContent=money(weekIncome);$('#expenseWeekEgress').textContent=money(weekEgress);$('#expenseWeekNet').textContent=money(weekNet);$('#expenseWeekNet').className=weekNet<0?'egress-text':'income-text';
     const groupMap=new Map();
     allRows.forEach(e=>{
@@ -546,11 +553,11 @@ async function renderExpenses(root, preferredResponsibleId=''){
     });
     const groups=[...groupMap.values()].sort((a,b)=>a.name.localeCompare(b.name));
     if(canViewAll){$('#responsibleExpenseRows').innerHTML=groups.length?groups.map(g=>`<tr><td><b>${esc(g.name)}</b></td><td class="income-text">${money(g.weekIncome)}</td><td class="egress-text">${money(g.weekEgress)}</td><td class="${g.income-g.egress<0?'egress-text':'income-text'}"><b>${money(g.income-g.egress)}</b></td></tr>`).join(''):emptyRow(4);}
-    else {$('#myExpenseSummary').innerHTML=`<div><b>${money(weekIncome)}</b>Ingresos de la semana</div><div><b>${money(weekEgress)}</b>Gastos de la semana</div><div><b class="${balance<0?'egress-text':'income-text'}">${money(balance)}</b>Saldo acumulado</div>`;}
+    else {$('#myExpenseSummary').innerHTML=`<div><b>${money(weekIncome)}</b>Ingresos de la semana</div><div><b>${money(weekEgress)}</b>Salidas y fondos asignados esta semana</div><div><b>${responsibleMode?money(checkerFunds.total_spent||0):money(0)}</b>Gastos comprobados por checadores</div><div><b class="${balance<0?'egress-text':'income-text'}">${money(balance)}</b>Saldo del responsable</div>`;}
     updateCharts(weekRows,groups);
     const q=$('#expenseSearch').value.toLowerCase();
     const rows=weekRows.filter(e=>(activeType==='TODOS'||e.movement_type===activeType)&&`${e.project||''} ${e.category} ${e.description} ${e.responsible_name||''}`.toLowerCase().includes(q));
-    $('#expenseRows').innerHTML=rows.length?rows.map(e=>`<tr>${canViewAll?`<td>${esc(e.responsible_name)}</td>`:''}<td>${esc(e.expense_date)}</td><td><span class="movement-pill ${e.movement_type==='INGRESO'?'income':'egress'}">${e.movement_type==='INGRESO'?'＋ INGRESO':'− GASTO'}</span></td><td>${esc(e.project||'—')}</td><td>${esc(e.category)}</td><td>${esc(e.description)}</td><td><b class="${e.movement_type==='INGRESO'?'income-text':'egress-text'}">${e.movement_type==='INGRESO'?'+':'−'}${money(e.amount)}</b></td><td>${e.receipt_url?`<a class="receipt-link" href="${e.receipt_url}" target="_blank" rel="noopener">Ver archivo ↗</a>`:'—'}</td>${(isAdmin||state.user.role==='responsable')?`<td><button class="btn small danger" data-delete-expense="${e.id}">Eliminar</button></td>`:''}</tr>`).join(''):emptyRow(canViewAll?9:8,'No hay movimientos en esta semana.');
+    $('#expenseRows').innerHTML=rows.length?rows.map(e=>`<tr>${canViewAll?`<td>${esc(e.responsible_name)}</td>`:''}<td>${esc(e.expense_date)}</td><td><span class="movement-pill ${e.movement_type==='INGRESO'?'income':'egress'}">${e.movement_type==='INGRESO'?'＋ INGRESO':'− GASTO'}</span></td><td>${esc(e.project||'—')}</td><td>${esc(e.category)}</td><td>${esc(e.description)}${e.checker_user_id?`<small style="display:block;color:#8795a6">Capturado por: ${esc(e.checker_name||'Checador')}</small>`:''}</td><td><b class="${e.movement_type==='INGRESO'?'income-text':'egress-text'}">${e.movement_type==='INGRESO'?'+':'−'}${money(e.amount)}</b></td><td>${e.receipt_url?`<a class="receipt-link" href="${e.receipt_url}" target="_blank" rel="noopener">Ver archivo ↗</a>`:'—'}</td>${(isAdmin||state.user.role==='responsable')?`<td><button class="btn small danger" data-delete-expense="${e.id}">Eliminar</button></td>`:''}</tr>`).join(''):emptyRow(canViewAll?9:8,'No hay movimientos en esta semana.');
     $$('[data-delete-expense]').forEach(b=>b.addEventListener('click',async()=>{const id=Number(b.dataset.deleteExpense);if(!confirm('¿Enviar este movimiento a Eliminados? Podrás restaurarlo durante 7 días.'))return;const reason=prompt('Motivo (opcional):','');if(reason===null)return;try{await api(`/api/expenses/${id}`,{method:'DELETE',body:JSON.stringify({reason})});toast('Movimiento enviado a Eliminados; el saldo se recalculó.');await renderExpenses(root,state.expenseFilterResponsibleId);}catch(e){toast(e.message,'error');}}));
   };
   if(checkerFunds){
