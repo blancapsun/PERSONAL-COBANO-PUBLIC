@@ -2,10 +2,11 @@
 
 Aplicación web instalable para administrar personal, asistencia, proyectos y finanzas de CÓBANO.
 
-## Versión 2.3.0 — Autorización y fondos compartidos para checadores
+## Versión 2.3.1 — Corrección de entrega de fondos
 
 - En **Usuarios y permisos**, el Administrador general puede activar o desactivar por checador la casilla **Autorizar que este checador registre gastos**, tanto al crear como al editar la cuenta. La casilla aparece dentro de la sección de proyectos del checador y también puede cambiarse desde la tabla de usuarios. Sin autorización, la cuenta conserva únicamente el acceso al checador de asistencia.
 - El responsable puede entregar fondos desde **Finanzas → Dinero compartido con checadores** únicamente a checadores activos y autorizados, en sus proyectos asignados. Cada entrega registra importe, fecha, proyecto y concepto; queda guardada en una transacción y crea una notificación interna para el checador y un aviso administrativo.
+- Al entregar fondos, el formulario procesa la acción sin recargar la página. Solo se actualiza el panel de fondos y Finanzas permanece abierta; los controles se conectan después de insertar el panel para evitar envíos normales del navegador.
 - El checador autorizado puede registrar únicamente egresos de sus proyectos asignados y hasta el saldo recibido. Puede adjuntar ticket o comprobante.
 - Los gastos quedan asociados al responsable, al proyecto y al usuario checador que los registró. El responsable puede consultar los movimientos y comprobantes de sus checadores, identificados por nombre.
 - Las entregas reducen el disponible del responsable una sola vez. Los gastos del checador reducen su propio saldo restante y aparecen como comprobación en el estado de cuenta del responsable, sin volver a descontarse del saldo general.

@@ -484,6 +484,55 @@ function renderResponsibleCheckerFunds(funds){
  '<div class="panel-head" style="margin-top:18px"><div><h3>Entregas recientes</h3><p>Historial de fondos compartidos.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Checador</th><th>Proyecto</th><th>Importe</th></tr></thead><tbody>'+transferRows+'</tbody></table></div>'+
  '<div class="notice" style="margin-top:12px">Cuando entregas $500, tu saldo disponible disminuye $500. Si el checador gasta $80, su saldo baja a $420. Ese gasto se muestra en tu estado de cuenta, pero no se descuenta otra vez de tu saldo general.</div></div>';
 }
+function bindCheckerFundTransferForm(root,funds){
+  const form=$('#checkerFundTransferForm',root);
+  if(!form)return;
+  const recipient=$('#checkerFundRecipient',form),project=$('#checkerFundProject',form);
+  const updateProjects=()=>{
+    if(!recipient||!project)return;
+    const checker=(funds.checkers||[]).find(x=>String(x.id)===recipient.value);
+    const projects=checker?.projects||[];
+    project.innerHTML=projects.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('')||'<option value="">Sin proyectos asignados</option>';
+  };
+  recipient?.addEventListener('change',updateProjects);
+  updateProjects();
+  form.addEventListener('submit',async e=>{
+    e.preventDefault();
+    if(form.dataset.submitting==='true')return;
+    const button=form.querySelector('button[type=submit]');
+    const oldLabel=button.textContent;
+    const fd=new FormData(form);
+    form.dataset.submitting='true';
+    button.disabled=true;
+    button.textContent='Enviando…';
+    try{
+      await api('/api/checker-funds/transfers',{
+        method:'POST',
+        body:JSON.stringify(Object.fromEntries(fd.entries()))
+      });
+      toast('Fondos entregados correctamente. Finanzas permanecerá abierta.');
+      try{
+        await refreshResponsibleCheckerFunds(root);
+      }catch(refreshError){
+        console.error('La entrega se guardó, pero no se pudo actualizar el resumen de fondos:',refreshError);
+        toast('La entrega quedó guardada. No vuelvas a enviar la misma entrega; recarga Finanzas para actualizar el saldo.','error');
+        button.textContent='Entrega guardada';
+      }
+    }catch(err){
+      delete form.dataset.submitting;
+      button.disabled=false;
+      button.textContent=oldLabel;
+      toast(err.message,'error');
+    }
+  });
+}
+async function refreshResponsibleCheckerFunds(root){
+  const currentPanel=$('#checkerFundsManager',root);
+  if(!currentPanel)return;
+  const funds=await api('/api/checker-funds');
+  currentPanel.outerHTML=renderResponsibleCheckerFunds(funds);
+  bindCheckerFundTransferForm(root,funds);
+}
 async function renderCheckerExpenses(root){
  const results=await Promise.all([api('/api/checker-funds'),api('/api/expenses'),api('/api/projects')]);
  const funds=results[0],rows=results[1],projectData=results[2];
@@ -620,25 +669,10 @@ async function renderExpenses(root, preferredResponsibleId=''){
     $$('[data-delete-expense]').forEach(b=>b.addEventListener('click',async()=>{const id=Number(b.dataset.deleteExpense);if(!confirm('¿Enviar este movimiento a Eliminados? Podrás restaurarlo durante 7 días.'))return;const reason=prompt('Motivo (opcional):','');if(reason===null)return;try{await api(`/api/expenses/${id}`,{method:'DELETE',body:JSON.stringify({reason})});toast('Movimiento enviado a Eliminados; el saldo se recalculó.');await renderExpenses(root,state.expenseFilterResponsibleId);}catch(e){toast(e.message,'error');}}));
   };
   if(checkerFunds){
-    const recipient=$('#checkerFundRecipient'),project=$('#checkerFundProject');
-    const updateProjects=()=>{
-      if(!recipient||!project)return;
-      const checker=checkerFunds.checkers.find(x=>String(x.id)===recipient.value);
-      const list=checker?.projects||[];
-      project.innerHTML=list.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('')||'<option value="">Sin proyectos asignados</option>';
-    };
-    recipient?.addEventListener('change',updateProjects);updateProjects();
-    $('#checkerFundTransferForm')?.addEventListener('submit',async e=>{
-      e.preventDefault();const form=e.currentTarget,button=form.querySelector('button[type=submit]'),fd=new FormData(form);
-      button.disabled=true;button.textContent='Enviando…';
-      try{
-        await api('/api/checker-funds/transfers',{method:'POST',body:JSON.stringify(Object.fromEntries(fd.entries()))});
-        toast('Fondos entregados. El checador recibirá un aviso en PERSONAL CÓBANO.');
-        await renderExpenses(root,state.expenseFilterResponsibleId);
-      }catch(err){toast(err.message,'error');button.disabled=false;button.textContent='＋ Entregar fondos';}
-    });
+    // Insertar el panel antes de enlazar los controles de entrega.
+    root.insertAdjacentHTML('afterbegin',renderResponsibleCheckerFunds(checkerFunds));
+    bindCheckerFundTransferForm(root,checkerFunds);
   }
-    if(checkerFunds)root.insertAdjacentHTML('afterbegin',renderResponsibleCheckerFunds(checkerFunds));
   $('#expenseResponsible')?.addEventListener('change',()=>{state.expenseFilterResponsibleId=$('#expenseResponsible').value||'';const entry=$('#expenseEntryResponsible');if(entry)entry.value=state.expenseFilterResponsibleId;draw();});$('#expenseEntryResponsible')?.addEventListener('change',()=>{if(isAdmin){state.expenseFilterResponsibleId=$('#expenseEntryResponsible').value||'';if($('#expenseResponsible'))$('#expenseResponsible').value=state.expenseFilterResponsibleId;draw();}});$('#expenseSearch').addEventListener('input',()=>{state.expenseSearchText=$('#expenseSearch').value;draw();});
   $$('[data-expense-type]').forEach(b=>b.addEventListener('click',()=>{activeType=b.dataset.expenseType;state.expenseMovementType=activeType;$$('[data-expense-type]').forEach(x=>x.classList.toggle('active',x===b));draw();}));
   $('#printExpenses').addEventListener('click',()=>window.print());
