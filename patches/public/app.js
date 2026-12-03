@@ -789,7 +789,7 @@ async function renderUsers(root){
   const isAdmin=state.user.role==='admin';
   state.users=await api('/api/users');
   const responsibleUsers=state.users.filter(u=>u.role==='responsable'&&u.active&&!u.deleted_at);
-  const roleOptions=isAdmin?`<option value="responsable">Responsable</option><option value="personal_admin">Administrador de personal</option><option value="consulta">Consulta autorizada</option><option value="checador">Checador</option><option value="admin">Administrador principal</option>`:`<option value="checador" selected>Checador de mis proyectos</option>`;
+  const roleOptions=isAdmin?`<option value="responsable">Responsable</option><option value="jefe">Jefe</option><option value="personal_admin">Administrador de personal</option><option value="consulta">Consulta autorizada</option><option value="checador">Checador</option><option value="admin">Administrador general</option>`:`<option value="checador" selected>Checador de mis proyectos</option>`;
   root.innerHTML=`${pageHead('Usuarios y permisos',isAdmin?'Crea responsables con sus proyectos y cuentas de checador por proyecto.':'Crea cuentas de checador para tus proyectos y consulta los dispositivos que tienes asignados.')}
   <div class="panel"><div class="panel-head"><div><h3>Crear cuenta de acceso</h3><p>${isAdmin?'Al crear un responsable registra aquí todos sus proyectos. Al crear un checador, selecciona los proyectos que podrá revisar.':'Crea una cuenta de checador y asígnale uno o varios de tus proyectos.'}</p></div></div>
   <form id="userForm" class="form-grid">
