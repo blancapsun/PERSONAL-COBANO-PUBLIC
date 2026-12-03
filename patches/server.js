@@ -1230,7 +1230,7 @@ app.get('/api/attendance/overview', auth, only('admin','personal_admin','jefe','
     LEFT JOIN LATERAL (SELECT status,start_date,end_date FROM personnel_status_periods x WHERE x.personnel_id=p.id AND x.start_date<=$1::date AND x.end_date>=$1::date ORDER BY x.id DESC LIMIT 1) sp ON TRUE
     WHERE p.deleted_at IS NULL AND (p.active=TRUE OR (p.terminated_on IS NOT NULL AND p.terminated_on >= $1::date))`;
   if(req.user.role==='responsable'){args.push(req.user.id);sql+=` AND p.responsible_user_id=$${args.length}`;}
-  else if(req.query.responsible_user_id){const rid=Number(req.query.responsible_user_id);if(!Number.isInteger(rid)||rid<=0)return res.status(400).json({error:'Responsable inválido.'});if(req.user.role==='jefe'){const permitted=(await pool.query("SELECT id FROM users WHERE id=$1 AND role='responsable' AND active=TRUE AND deleted_at IS NULL",[rid])).rows[0];if(!permitted)return res.status(403).json({error:'El filtro debe corresponder a un responsable activo.'});}args.push(rid);sql+=` AND p.responsible_user_id=${args.length}`;}
+  else if(req.query.responsible_user_id){const rid=Number(req.query.responsible_user_id);if(!Number.isInteger(rid)||rid<=0)return res.status(400).json({error:'Responsable inválido.'});if(req.user.role==='jefe'){const permitted=(await pool.query("SELECT id FROM users WHERE id=$1 AND role='responsable' AND active=TRUE AND deleted_at IS NULL",[rid])).rows[0];if(!permitted)return res.status(403).json({error:'El filtro debe corresponder a un responsable activo.'});}args.push(rid);sql+=` AND p.responsible_user_id=$${args.length}`;}
   if(project){sql+=' AND p.project=$2';}
   sql+=' ORDER BY p.project,p.name';
   const r=await pool.query(sql,args);
