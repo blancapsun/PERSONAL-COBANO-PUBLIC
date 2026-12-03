@@ -186,3 +186,7 @@
 
 .notification-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 @media(max-width:760px){.notification-actions{justify-content:flex-start;width:100%}.notification-actions .btn{white-space:normal}}
+
+.permission-inline{display:inline-flex;align-items:center;gap:7px;font-size:11px;font-weight:650;color:var(--text)}
+#checkerFundsManager .stats-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0}
+@media(max-width:760px){#checkerFundsManager .stats-grid{grid-template-columns:1fr 1fr}.permission-inline{white-space:normal}}
