@@ -830,6 +830,10 @@ app.patch('/api/users/:id', auth, only('admin'), asyncRoute(async (req, res) => 
     const canApprove=b.can_approve_expenses===undefined?old.can_approve_expenses:!!b.can_approve_expenses;
     const canRegisterExpenses=old.role==='checador'?(b.can_register_expenses===undefined?!!old.can_register_expenses:!!b.can_register_expenses):false;
     if(b.can_register_expenses!==undefined && old.role!=='checador')throw Object.assign(new Error('El permiso de registrar gastos solo aplica a cuentas de checador.'),{status:400});
+    if(old.role==='checador' && checkerOwnerId!==Number(old.checker_owner_id)){
+      const pending=Number((await client.query('SELECT COALESCE((SELECT SUM(amount) FROM checker_fund_transfers WHERE checker_user_id=$1),0)-COALESCE((SELECT SUM(amount) FROM expenses WHERE checker_user_id=$1 AND deleted_at IS NULL),0) AS remaining',[id])).rows[0].remaining);
+      if(pending>0.009)throw Object.assign(new Error('No puedes cambiar el responsable mientras el checador conserve fondos pendientes. Primero debe comprobarlos.'),{status:409});
+    }
     const active=b.active===undefined?old.active:!!b.active;
     await client.query('UPDATE users SET name=$1,email=$2,can_view_all_expenses=$3,can_download_receipts=$4,can_approve_expenses=$5,active=$6,checker_owner_id=$7,can_register_expenses=$8 WHERE id=$9',[name,email,canView,canDownload,canApprove,active,checkerOwnerId,canRegisterExpenses,id]);
     if(b.password)await client.query('UPDATE users SET password_hash=$1 WHERE id=$2',[bcrypt.hashSync(String(b.password),12),id]);
