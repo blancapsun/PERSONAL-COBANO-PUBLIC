@@ -1,6 +1,6 @@
 const $ = (s, root=document) => root.querySelector(s);
 const $$ = (s, root=document) => [...root.querySelectorAll(s)];
-const state = { user:null, view:'dashboard', viewStack:[], personnel:[], attendance:[], expenses:[], users:[], charts:[], cameraStream:null, cameraMode:null, cameraPersonnelId:null, cameraProject:null, cameraCloseTimer:null, syncTimer:null, expenseFilterResponsibleId:'', expenseMovementType:'TODOS', expenseSearchText:'', personnelLayout:'list', renderingView:false, queuedViewRender:false };
+const state = { user:null, view:'dashboard', viewStack:[], personnel:[], attendance:[], expenses:[], users:[], charts:[], cameraStream:null, cameraMode:null, cameraPersonnelId:null, cameraProject:null, cameraCloseTimer:null, syncTimer:null, expenseFilterResponsibleId:'', expenseFilterProject:'', expenseMovementType:'TODOS', expenseSearchText:'', personnelLayout:'list', renderingView:false, queuedViewRender:false };
 const STATUS = {
   ASISTENCIA:{symbol:'✓',label:'Asistencia',cls:'asistencia'}, FALTA:{symbol:'✕',label:'Falta',cls:'falta'}, RETARDO:{symbol:'R',label:'Retardo',cls:'retardo'},
   PERMISO:{symbol:'P',label:'Permiso',cls:'permiso'}, INCAPACIDAD:{symbol:'I',label:'Incapacidad',cls:'incapacidad'}, DESCANSO:{symbol:'D',label:'Descanso',cls:'descanso'}, VACACIONES:{symbol:'V',label:'Vacaciones',cls:'vacaciones'},
@@ -600,14 +600,20 @@ async function renderExpenses(root, preferredResponsibleId=''){
   const checkerFunds=state.user.role==='responsable'?await api('/api/checker-funds'):null;
   const preservedResponsible=String(preferredResponsibleId||state.expenseFilterResponsibleId||$('#expenseResponsible')?.value||'');
   state.expenses=await api('/api/expenses');
-  const canViewAll=state.user.role==='admin'||state.user.can_view_all_expenses===true;
   const isAdmin=state.user.role==='admin';
-  const canCreate=['admin','responsable'].includes(state.user.role);
+  const isChief=state.user.role==='jefe';
+  const canViewAll=isAdmin||isChief||state.user.can_view_all_expenses===true;
+  const canCreate=['admin','jefe','responsable'].includes(state.user.role);
   let responsibleUsers=[];
   let initialExpenseProjects=[];
+  let financeFilters=null;
   if(isAdmin){
     const users=await api('/api/users');
     responsibleUsers=users.filter(u=>u.role==='responsable'&&u.active);
+  }else if(isChief){
+    financeFilters=await api('/api/finance/filters');
+    responsibleUsers=(financeFilters.responsibles||[]).filter(u=>u.role==='responsable');
+    initialExpenseProjects=financeFilters.projects||[];
   }else if(state.user.role==='responsable'){
     initialExpenseProjects=(await api('/api/projects')).projects.map(x=>x.project);
   }
@@ -631,15 +637,15 @@ async function renderExpenses(root, preferredResponsibleId=''){
       <div class="expense-summary-row"><div><span>INGRESOS DE LA SEMANA</span><b class="income-text" id="expenseWeekIncome">${money(0)}</b></div><div><span>GASTOS DE LA SEMANA</span><b class="egress-text" id="expenseWeekEgress">${money(0)}</b></div><div><span>SALDO DE LA SEMANA</span><b id="expenseWeekNet">${money(0)}</b></div></div>
     </div>
     <div class="expense-filters panel">
-      <div class="toolbar expense-toolbar">${isAdmin?`<label class="field-label">Responsable<select id="expenseResponsible" class="filter-select"><option value="">Todos los responsables</option>${responsibleUsers.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></label>`:''}<span class="expense-filter-caption">Vista de movimientos: ${weekLabel}</span><button class="btn secondary small" id="printExpenses">Imprimir semana</button></div>
+      <div class="toolbar expense-toolbar">${canViewAll?`<label class="field-label">Responsable<select id="expenseResponsible" class="filter-select"><option value="">Todos los responsables</option>${responsibleUsers.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></label>`:''}${isChief?`<label class="field-label">Proyecto<select id="expenseProjectFilter" class="filter-select"><option value="">Todos los proyectos</option>${initialExpenseProjects.map(p=>`<option value="${esc(p)}">${esc(p)}</option>`).join('')}</select></label>`:''}<span class="expense-filter-caption">Vista de movimientos: ${weekLabel}</span><button class="btn secondary small" id="printExpenses">Imprimir semana</button></div>
       <div class="expense-filter-tabs" role="group" aria-label="Filtrar movimientos"><button class="active" data-expense-type="TODOS">Todos</button><button data-expense-type="INGRESO">Ingresos</button><button data-expense-type="EGRESO">Gastos</button></div>
     </div>
     ${canCreate?`<div class="panel expense-form-panel"><div class="panel-head"><div><h3>Registrar movimiento</h3><p>Captura cada ingreso recibido o gasto realizado durante la semana.</p></div></div>
       <form id="expenseForm" class="form-grid" enctype="multipart/form-data">
-        <label>Tipo de movimiento<select name="movement_type" id="movementType" required><option value="EGRESO">− Gasto</option><option value="INGRESO">＋ Ingreso</option></select></label>
+        ${isChief?'<input type="hidden" name="movement_type" value="EGRESO"/>':`<label>Tipo de movimiento<select name="movement_type" id="movementType" required><option value="EGRESO">− Gasto</option><option value="INGRESO">＋ Ingreso</option></select></label>`}
         <label>Fecha<input type="date" name="expense_date" value="${localDate()}" required/></label>
         ${isAdmin?`<label class="span-2">Responsable<select name="responsible_user_id" id="expenseEntryResponsible" required><option value="">Selecciona responsable</option>${responsibleUsers.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></label>`:`<label class="span-2">Responsable<input value="${esc(state.user.name)}" readonly aria-readonly="true"/><small class="field-hint">Se asigna automáticamente desde tu cuenta.</small></label>`}
-        <label>Proyecto<select name="project" id="expenseProject" required><option value="">${isAdmin?'Selecciona responsable primero':'Selecciona proyecto asignado'}</option>${[...new Set(initialExpenseProjects)].sort().map(x=>`<option value="${esc(x)}" ${initialExpenseProjects.length===1?'selected':''}>${esc(x)}</option>`).join('')}</select><small class="field-hint">Solo aparecen proyectos asignados a la cuenta del responsable.</small></label>
+        <label>Proyecto<select name="project" id="expenseProject" ${isChief?'':'required'}><option value="">${isChief?'Sin proyecto / gasto general':isAdmin?'Selecciona responsable primero':'Selecciona proyecto asignado'}</option>${[...new Set(initialExpenseProjects)].sort().map(x=>`<option value="${esc(x)}" ${initialExpenseProjects.length===1?'selected':''}>${esc(x)}</option>`).join('')}</select><small class="field-hint">${isChief?'Puedes registrar un gasto general sin asignar proyecto.':'Solo aparecen proyectos asignados a la cuenta del responsable.'}</small></label>
         <label>Categoría<select name="category" id="movementCategory" required>${expenseCategories.map(x=>`<option>${x}</option>`).join('')}</select></label>
         <label>Descripción<input name="description" required placeholder="Ej. combustible, alimentación o anticipo recibido"/></label>
         <label>Importe (MXN)<input name="amount" type="number" step="0.01" min="0.01" required placeholder="0.00"/></label>
@@ -663,7 +669,8 @@ async function renderExpenses(root, preferredResponsibleId=''){
   $$('[data-expense-type]').forEach(b=>b.classList.toggle('active',b.dataset.expenseType===activeType));
   const getVisibleRows=()=>{
     const responsibleId=canViewAll?$('#expenseResponsible')?.value||'':'';
-    return state.expenses.filter(e=>e.expense_date<=week.end&&(!responsibleId||String(e.responsible_user_id)===responsibleId));
+    const project=isChief?$('#expenseProjectFilter')?.value||'':'';
+    return state.expenses.filter(e=>e.expense_date<=week.end&&(!responsibleId||String(e.responsible_user_id)===responsibleId)&&(!project||String(e.project||'')===project));
   };
   const amountBy=(rows,type)=>rows.filter(e=>e.movement_type===type).reduce((sum,e)=>sum+Number(e.amount),0);
   const escDate=d=>String(d||'').slice(0,10);
