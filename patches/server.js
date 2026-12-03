@@ -1302,6 +1302,138 @@ app.post('/api/attendance/face-checkin', auth, only('admin', 'personal_admin', '
   }catch(e){if(e.code==='23505')return res.status(409).json({error:`${match.name} ya tiene una asistencia registrada para hoy.`});throw e;}
 }));
 
+// Funds shared by a responsible with an authorized checker.
+async function responsibleAvailableBalance(client,responsibleId){
+  const result=await client.query(`
+    SELECT
+      COALESCE((SELECT SUM(CASE
+        WHEN movement_type='INGRESO' THEN amount
+        WHEN movement_type='EGRESO' AND checker_user_id IS NULL THEN -amount
+        ELSE 0 END)
+        FROM expenses WHERE responsible_user_id=$1 AND deleted_at IS NULL),0)
+      - COALESCE((SELECT SUM(amount) FROM checker_fund_transfers WHERE responsible_user_id=$1),0)
+      AS available
+  `,[responsibleId]);
+  return Number(result.rows[0]?.available||0);
+}
+
+app.get('/api/checker-funds',auth,asyncRoute(async(req,res)=>{
+  if(req.user.role==='responsable'){
+    const ownerId=Number(req.user.id);
+    const checkerRows=(await pool.query(`
+      SELECT u.id,u.name,u.active,u.can_register_expenses,
+        COALESCE((SELECT json_agg(a.project_name ORDER BY a.project_name)
+          FROM user_project_assignments a
+          WHERE a.user_id=u.id AND a.responsible_user_id=$1),'[]'::json) AS projects,
+        COALESCE((SELECT SUM(t.amount) FROM checker_fund_transfers t
+          WHERE t.checker_user_id=u.id AND t.responsible_user_id=$1),0)::numeric AS total_received,
+        COALESCE((SELECT SUM(e.amount) FROM expenses e
+          WHERE e.checker_user_id=u.id AND e.responsible_user_id=$1 AND e.deleted_at IS NULL),0)::numeric AS total_spent
+      FROM users u
+      WHERE u.role='checador' AND u.checker_owner_id=$1 AND u.deleted_at IS NULL
+      ORDER BY u.name
+    `,[ownerId])).rows;
+    const checkers=checkerRows.map(x=>{
+      const received=Number(x.total_received||0),spent=Number(x.total_spent||0);
+      return {
+        id:Number(x.id),name:x.name,active:!!x.active,can_register_expenses:!!x.can_register_expenses,
+        projects:Array.isArray(x.projects)?x.projects:[],
+        total_received:received,total_spent:spent,available:Number((received-spent).toFixed(2))
+      };
+    });
+    const sums=(await pool.query(`
+      SELECT
+        COALESCE((SELECT SUM(amount) FROM checker_fund_transfers WHERE responsible_user_id=$1),0)::numeric AS total_assigned,
+        COALESCE((SELECT SUM(amount) FROM expenses WHERE responsible_user_id=$1 AND checker_user_id IS NOT NULL AND deleted_at IS NULL),0)::numeric AS total_spent
+    `,[ownerId])).rows[0];
+    const transfers=(await pool.query(`
+      SELECT t.id,t.transfer_date,t.project,t.amount,t.description,u.name AS checker_name
+      FROM checker_fund_transfers t
+      JOIN users u ON u.id=t.checker_user_id
+      WHERE t.responsible_user_id=$1
+      ORDER BY t.transfer_date DESC,t.id DESC
+      LIMIT 60
+    `,[ownerId])).rows.map(x=>({
+      id:Number(x.id),transfer_date:String(x.transfer_date).slice(0,10),project:x.project,
+      amount:Number(x.amount),description:x.description||'',checker_name:x.checker_name
+    }));
+    const totalAssigned=Number(sums.total_assigned||0),totalSpent=Number(sums.total_spent||0);
+    res.json({
+      checkers,transfers,total_assigned:totalAssigned,total_spent:totalSpent,
+      total_available:Number((totalAssigned-totalSpent).toFixed(2)),
+      responsible_available:Number((await responsibleAvailableBalance(pool,ownerId)).toFixed(2))
+    });
+    return;
+  }
+  if(req.user.role==='checador'){
+    if(!req.user.can_register_expenses)return res.status(403).json({error:'El administrador no ha autorizado los gastos para esta cuenta.'});
+    const checkerId=Number(req.user.id),ownerId=Number(req.user.checker_owner_id||0);
+    if(!ownerId)return res.status(403).json({error:'Tu cuenta de checador no tiene un responsable propietario.'});
+    const sums=(await pool.query(`
+      SELECT
+        COALESCE((SELECT SUM(amount) FROM checker_fund_transfers WHERE checker_user_id=$1 AND responsible_user_id=$2),0)::numeric AS total_received,
+        COALESCE((SELECT SUM(amount) FROM expenses WHERE checker_user_id=$1 AND responsible_user_id=$2 AND deleted_at IS NULL),0)::numeric AS total_spent
+    `,[checkerId,ownerId])).rows[0];
+    const transfers=(await pool.query(`
+      SELECT id,transfer_date,project,description,amount
+      FROM checker_fund_transfers
+      WHERE checker_user_id=$1 AND responsible_user_id=$2
+      ORDER BY transfer_date DESC,id DESC
+      LIMIT 60
+    `,[checkerId,ownerId])).rows.map(x=>({
+      id:Number(x.id),transfer_date:String(x.transfer_date).slice(0,10),project:x.project,
+      description:x.description||'',amount:Number(x.amount)
+    }));
+    const totalReceived=Number(sums.total_received||0),totalSpent=Number(sums.total_spent||0);
+    res.json({
+      total_received:totalReceived,total_spent:totalSpent,
+      available:Number((totalReceived-totalSpent).toFixed(2)),transfers
+    });
+    return;
+  }
+  return res.status(403).json({error:'Este módulo de fondos solo está disponible para responsables y checadores autorizados.'});
+}));
+
+app.post('/api/checker-funds/transfers',auth,only('responsable'),asyncRoute(async(req,res)=>{
+  const b=req.body||{},checkerId=Number(b.checker_user_id||0),project=String(b.project||'').trim();
+  const amount=Number(b.amount),transferDate=String(b.transfer_date||mexicoTodayISO()),description=String(b.description||'').trim();
+  if(!Number.isInteger(checkerId)||checkerId<=0)return res.status(400).json({error:'Selecciona un checador válido.'});
+  if(!project||project.length>120)return res.status(400).json({error:'Selecciona un proyecto autorizado.'});
+  if(!Number.isFinite(amount)||amount<=0)return res.status(400).json({error:'El importe debe ser mayor que cero.'});
+  if(!validISODate(transferDate)||transferDate>mexicoTodayISO())return res.status(400).json({error:'La fecha debe ser válida y no puede ser futura.'});
+  if(description.length>240)return res.status(400).json({error:'El concepto debe tener máximo 240 caracteres.'});
+  const ownerId=Number(req.user.id),client=await pool.connect();
+  let row,checkerName,ownerName;
+  try{
+    await client.query('BEGIN');
+    const owner=(await client.query("SELECT id,name FROM users WHERE id=$1 AND role='responsable' AND active=TRUE AND deleted_at IS NULL FOR UPDATE",[ownerId])).rows[0];
+    if(!owner)throw Object.assign(new Error('La cuenta del responsable no está activa.'),{status:403});
+    ownerName=owner.name;
+    const checker=(await client.query("SELECT id,name FROM users WHERE id=$1 AND role='checador' AND checker_owner_id=$2 AND active=TRUE AND deleted_at IS NULL AND can_register_expenses=TRUE FOR UPDATE",[checkerId,ownerId])).rows[0];
+    if(!checker)throw Object.assign(new Error('El checador no está activo o no tiene permiso para registrar gastos.'),{status:403});
+    checkerName=checker.name;
+    const assignment=(await client.query('SELECT 1 FROM user_project_assignments WHERE user_id=$1 AND responsible_user_id=$2 AND project_name=$3',[checkerId,ownerId,project])).rows[0];
+    if(!assignment)throw Object.assign(new Error('El proyecto no está autorizado para este checador.'),{status:400});
+    const available=await responsibleAvailableBalance(client,ownerId);
+    if(amount>available+0.009)throw Object.assign(new Error('Saldo insuficiente. Disponible: $'+Math.max(0,available).toFixed(2)),{status:409});
+    row=(await client.query('INSERT INTO checker_fund_transfers(responsible_user_id,checker_user_id,project,transfer_date,amount,description,created_by_user_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,transfer_date,project,amount,description',[ownerId,checkerId,project,transferDate,amount,description,req.user.id])).rows[0];
+    const msg=ownerName+' te entregó '+new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).format(Number(row.amount))+' para el proyecto '+project+'.'+(description?' Concepto: '+description+'.':'');
+    await client.query("INSERT INTO notifications(user_id,type,title,message,entity,entity_id,dedupe_key) VALUES($1,'FONDO_RECIBIDO',$2,$3,'checker_fund_transfers',$4,$5)",[checkerId,'Recibiste fondos de tu responsable',msg,Number(row.id),'checker-fund-transfer:'+row.id]);
+    await client.query('COMMIT');
+  }catch(e){
+    await client.query('ROLLBACK').catch(()=>{});
+    if(e.status)return res.status(e.status).json({error:e.message});
+    throw e;
+  }finally{client.release();}
+  await audit(req.user.id,'ENTREGAR_FONDOS_CHECADOR','checker_fund_transfers',Number(row.id),'checador='+checkerId+'; proyecto='+project+'; monto='+Number(row.amount).toFixed(2));
+  await syncNegativeBalanceNotifications(ownerId);
+  try{
+    const formatted=new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).format(Number(row.amount));
+    await notifyAdmins('FONDO_ENTREGADO_CHECADOR','Fondos entregados a un checador',ownerName+' entregó '+formatted+' a '+checkerName+' para el proyecto '+project+'.','checker_fund_transfers',Number(row.id),'checker-fund-transfer:'+row.id);
+  }catch(e){console.error('No se pudo notificar la entrega de fondos:',e.message);}
+  res.status(201).json({ok:true,id:Number(row.id),checker_user_id:checkerId,checker_name:checkerName,transfer_date:String(row.transfer_date).slice(0,10),project,amount:Number(row.amount)});
+}));
+
 // Cash movements: incomes and expenses share a ledger. Authorization is always enforced server-side.
 async function listExpenseMovements(user, filters = {}) {
   let sql = "SELECT e.id,e.responsible_user_id,e.project,e.expense_date,e.category,e.description,e.amount,e.payment_method,e.notes,e.receipt_path,e.movement_type,e.checker_user_id,u.name AS responsible_name,c.name AS checker_name FROM expenses e JOIN users u ON u.id=e.responsible_user_id LEFT JOIN users c ON c.id=e.checker_user_id WHERE e.deleted_at IS NULL";
