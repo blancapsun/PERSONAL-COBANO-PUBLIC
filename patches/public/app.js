@@ -13,11 +13,13 @@ const NAV = [
   {id:'personnel',label:'Personal',icon:'♙',roles:['admin','personal_admin','responsable']},
   {id:'checker',label:'Checador facial',icon:'◎',roles:['admin','personal_admin','responsable','checador']},
   {id:'attendance',label:'Asistencia',icon:'▤',roles:['admin','personal_admin','responsable']},
-  {id:'expenses',label:'Finanzas',icon:'＄',roles:['admin','responsable','consulta']},
+  {id:'expenses',label:'Finanzas',icon:'＄',roles:['admin','responsable','consulta','checador']},
   {id:'reports',label:'Reportes',icon:'▥',roles:['admin','personal_admin','responsable']},
   {id:'users',label:'Usuarios y permisos',icon:'⚙',roles:['admin']},
   {id:'trash',label:'Eliminados',icon:'▣',roles:['admin','personal_admin','responsable']}
 ];
+function canAccessView(view,user=state.user){const item=NAV.find(n=>n.id===view);if(!item||!user||!item.roles.includes(user.role))return false;return !(view==='expenses'&&user.role==='checador'&&user.can_register_expenses!==true);}
+function navLabel(item){return state.user?.role==='checador'&&item?.id==='expenses'?'Mis fondos':(item?.label||'PERSONAL CÓBANO');}
 function localDate(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
 function mexicoDate(){const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Mexico_City',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const v=Object.fromEntries(parts.map(x=>[x.type,x.value]));return `${v.year}-${v.month}-${v.day}`;}
 function saturdayFridayRange(isoDate=localDate()){
@@ -52,14 +54,13 @@ async function api(url,options={}){
 document.addEventListener('input',e=>{const form=e.target.closest?.('#content form');if(form)form.dataset.dirty='true';});
 document.addEventListener('change',e=>{const form=e.target.closest?.('#content form');if(form)form.dataset.dirty='true';});
 function showLogin(){clearInterval(state.syncTimer);state.user=null;state.viewStack=[];$('#appView').classList.add('hidden');$('#loginView').classList.remove('hidden');$('#loginPassword').value='';}
-function showApp(user){state.user=user;$('#loginView').classList.add('hidden');$('#appView').classList.remove('hidden');$('#userNameSide').textContent=user.name;$('#userRoleSide').textContent=ROLE_LABEL[user.role]||user.role;$('#userAvatar').textContent=(user.name||'C').trim().charAt(0).toUpperCase();$('#topAvatar').textContent=(user.name||'C').trim().charAt(0).toUpperCase();renderNav();const requestedView=new URLSearchParams(location.search).get('view');const initialView=NAV.some(n=>n.id===requestedView&&n.roles.includes(user.role))?requestedView:'dashboard';state.viewStack=[initialView];history.replaceState({cobano:true,view:initialView},'',`/?view=${encodeURIComponent(initialView)}`);navigate(initialView,{history:false});clearInterval(state.syncTimer);state.syncTimer=setInterval(()=>{if(state.user)refreshCurrent().catch(()=>{});},30000);}
+function showApp(user){state.user=user;$('#loginView').classList.add('hidden');$('#appView').classList.remove('hidden');$('#userNameSide').textContent=user.name;$('#userRoleSide').textContent=ROLE_LABEL[user.role]||user.role;$('#userAvatar').textContent=(user.name||'C').trim().charAt(0).toUpperCase();$('#topAvatar').textContent=(user.name||'C').trim().charAt(0).toUpperCase();renderNav();const requestedView=new URLSearchParams(location.search).get('view');const initialView=canAccessView(requestedView,user)?requestedView:'dashboard';state.viewStack=[initialView];history.replaceState({cobano:true,view:initialView},'',`/?view=${encodeURIComponent(initialView)}`);navigate(initialView,{history:false});clearInterval(state.syncTimer);state.syncTimer=setInterval(()=>{if(state.user)refreshCurrent().catch(()=>{});},30000);}
 function renderNav(){
-  $('#mainNav').innerHTML=NAV.filter(n=>n.roles.includes(state.user.role)).map(n=>`<button class="nav-btn ${state.view===n.id?'active':''}" data-view="${n.id}"><span class="nav-icon">${n.icon}</span>${n.label}</button>`).join('');
+  $('#mainNav').innerHTML=NAV.filter(n=>canAccessView(n.id)).map(n=>`<button class="nav-btn ${state.view===n.id?'active':''}" data-view="${n.id}"><span class="nav-icon">${n.icon}</span>${navLabel(n)}</button>`).join('');
   $$('.nav-btn').forEach(b=>b.addEventListener('click',()=>{navigate(b.dataset.view);$('#appView').classList.remove('mobile-menu-open');}));
 }
 function navigate(view,options={}){
-  const allowed=NAV.some(n=>n.id===view&&n.roles.includes(state.user?.role));
-  if(!allowed)view='dashboard';
+  if(!canAccessView(view))view='dashboard';
   if(view===state.view&&options.history!==false&&options.force!==true)return;
   state.view=view;
   if(options.history!==false){
@@ -68,7 +69,7 @@ function navigate(view,options={}){
   }
   renderNav();
   const item=NAV.find(n=>n.id===view);
-  $('#pageTitle').textContent=item?.label||'PERSONAL CÓBANO';
+  $('#pageTitle').textContent=navLabel(item);
   renderActiveView();
 }
 
