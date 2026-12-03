@@ -781,7 +781,7 @@ app.post('/api/users', auth, only('admin'), asyncRoute(async (req, res) => {
     await client.query('COMMIT');
     await audit(req.user.id,'CREAR','users',created.id,role+(projectNames.length?`; proyectos=${projectNames.join('|')}`:''));
     if(role==='responsable'){
-      const admins=(await pool.query("SELECT id FROM users WHERE role IN ('admin','personal_admin') AND active=TRUE AND deleted_at IS NULL")).rows;
+      const admins=(await pool.query("SELECT id FROM users WHERE role IN ('admin','personal_admin','jefe') AND active=TRUE AND deleted_at IS NULL")).rows;
       for(const admin of admins) await createNotification(Number(admin.id),'PROYECTOS_RESPONSABLE',`Nuevo responsable: ${name}`,`Se creó la cuenta de ${name} con proyectos: ${projectNames.join(', ')}.`,'users',Number(created.id),`responsible-projects:${created.id}`);
     }
     res.status(201).json({...cleanUser(created),checker_projects:role==='checador'?projectNames:[],responsible_projects:role==='responsable'?projectNames:[],checker_owner_id:ownerId});
