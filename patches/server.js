@@ -213,23 +213,16 @@ async function audit(userId, action, entity, entityId, detail = '') {
 }
 
 async function createNotification(userId, type, title, message, entity = null, entityId = null, dedupeKey = null) {
-  const result = await pool.query(
-    `WITH previous AS MATERIALIZED (
-       SELECT resolved_at FROM notifications WHERE $7::text IS NOT NULL AND dedupe_key=$7
-     ), saved AS (
-       INSERT INTO notifications(user_id,type,title,message,entity,entity_id,dedupe_key)
-       VALUES($1,$2,$3,$4,$5,$6,$7)
-       ON CONFLICT(dedupe_key) DO UPDATE SET title=EXCLUDED.title,message=EXCLUDED.message,
-         entity=EXCLUDED.entity,entity_id=EXCLUDED.entity_id,
-         created_at=CASE WHEN notifications.resolved_at IS NOT NULL THEN NOW() ELSE notifications.created_at END,
-         read_at=CASE WHEN notifications.resolved_at IS NOT NULL THEN NULL ELSE notifications.read_at END,
-         resolved_at=NULL
-       RETURNING id
-     )
-     SELECT id, NOT EXISTS (SELECT 1 FROM previous WHERE resolved_at IS NULL) AS should_push FROM saved`,
-    [userId, type, title, message, entity, entityId, dedupeKey]
-  );
-  if (result.rows[0]?.should_push) await sendPushToUser(Number(userId));
+ const previous=dedupeKey?(await pool.query('SELECT resolved_at,resolved_by FROM notifications WHERE dedupe_key=$1',[dedupeKey])).rows[0]:null;
+ await pool.query(
+  'INSERT INTO notifications(user_id,type,title,message,entity,entity_id,dedupe_key) VALUES($1,$2,$3,$4,$5,$6,$7) '+
+  'ON CONFLICT(dedupe_key) DO UPDATE SET title=EXCLUDED.title,message=EXCLUDED.message,entity=EXCLUDED.entity,entity_id=EXCLUDED.entity_id,'+
+  'created_at=CASE WHEN notifications.resolved_at IS NOT NULL AND notifications.resolved_by IS NULL THEN NOW() ELSE notifications.created_at END,'+
+  'read_at=CASE WHEN notifications.resolved_by IS NOT NULL THEN notifications.read_at WHEN notifications.resolved_at IS NOT NULL THEN NULL ELSE notifications.read_at END,'+
+  'resolved_at=CASE WHEN notifications.resolved_by IS NOT NULL THEN notifications.resolved_at ELSE NULL END',
+  [userId,type,title,message,entity,entityId,dedupeKey]
+ );
+ if(!previous||(!previous.resolved_at&&!previous.resolved_by))await sendPushToUser(Number(userId));
 }
 async function notifyAdmins(type, title, message, entity = null, entityId = null, dedupeBase = null) {
   const admins = (await pool.query("SELECT id FROM users WHERE role IN ('admin','personal_admin') AND active=TRUE AND deleted_at IS NULL")).rows;
@@ -239,31 +232,28 @@ async function notifyAdmins(type, title, message, entity = null, entityId = null
   }
 }
 async function syncNegativeBalanceNotifications(responsibleId = null) {
-  const sql = `SELECT u.id,u.name,COALESCE(SUM(CASE WHEN e.movement_type='INGRESO' THEN e.amount ELSE -e.amount END),0)::numeric AS balance
-    FROM users u LEFT JOIN expenses e ON e.responsible_user_id=u.id AND e.deleted_at IS NULL
-    WHERE u.role='responsable' AND u.active=TRUE ${responsibleId ? 'AND u.id=$1' : ''}
-    GROUP BY u.id,u.name ORDER BY u.name`;
-  const balances = (await pool.query(sql, responsibleId ? [responsibleId] : [])).rows;
-  for (const item of balances) {
-    const balance = Number(item.balance);
-    if (balance < -0.009) {
-      const admins = (await pool.query("SELECT id FROM users WHERE role IN ('admin','personal_admin') AND active=TRUE AND deleted_at IS NULL")).rows;
-      const recipients = admins.map(x => Number(x.id));
-      for (const recipientId of [...new Set(recipients)]) {
-        await createNotification(
-          recipientId, 'SALDO_NEGATIVO', 'Se necesita enviar fondos a un responsable',
-          `${item.name} tiene un saldo negativo de ${new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).format(Math.abs(balance))}. Revisa sus movimientos y registra el depósito cuando se entregue.`,
-          'users', Number(item.id), `saldo-negativo:${item.id}:usuario:${recipientId}`
-        );
+  const filter=responsibleId?' AND u.id=$1':'';
+  const sql='SELECT u.id,u.name,(COALESCE(e.net,0)-COALESCE(t.sent,0))::numeric AS balance FROM users u '+
+    'LEFT JOIN (SELECT responsible_user_id,SUM(CASE WHEN movement_type=\'INGRESO\' THEN amount WHEN movement_type=\'EGRESO\' AND checker_user_id IS NULL THEN -amount ELSE 0 END) AS net FROM expenses WHERE deleted_at IS NULL GROUP BY responsible_user_id) e ON e.responsible_user_id=u.id '+
+    'LEFT JOIN (SELECT responsible_user_id,SUM(amount) AS sent FROM checker_fund_transfers GROUP BY responsible_user_id) t ON t.responsible_user_id=u.id '+
+    'WHERE u.role=\'responsable\' AND u.active=TRUE'+filter+' ORDER BY u.name';
+  const balances=(await pool.query(sql,responsibleId?[responsibleId]:[])).rows;
+  for(const item of balances){
+    const balance=Number(item.balance);
+    if(balance < -0.009){
+      const admins=(await pool.query("SELECT id FROM users WHERE role IN ('admin','personal_admin') AND active=TRUE AND deleted_at IS NULL")).rows;
+      for(const admin of admins){
+        const amount=new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).format(Math.abs(balance));
+        await createNotification(Number(admin.id),'SALDO_NEGATIVO','Se necesita enviar fondos a un responsable',
+          item.name+' tiene un saldo negativo de '+amount+'. Revisa sus movimientos y fondos entregados a checadores.',
+          'users',Number(item.id),'saldo-negativo:'+item.id+':usuario:'+admin.id);
       }
-    } else {
-      await pool.query(`UPDATE notifications SET resolved_at=NOW(),read_at=COALESCE(read_at,NOW())
-        WHERE dedupe_key LIKE $1 AND resolved_at IS NULL`, [`saldo-negativo:${item.id}:usuario:%`]);
+    }else{
+      await pool.query("UPDATE notifications SET resolved_at=NOW(),read_at=COALESCE(read_at,NOW()),resolved_by=NULL WHERE dedupe_key LIKE $1 AND (resolved_at IS NULL OR resolved_by IS NOT NULL)",['saldo-negativo:'+item.id+':usuario:%']);
     }
   }
-  return balances.filter(x => Number(x.balance) < -0.009).map(x => ({responsible_user_id:Number(x.id),responsible_name:x.name,balance:Number(x.balance)}));
+  return balances.filter(x=>Number(x.balance)<-0.009).map(x=>({responsible_user_id:Number(x.id),responsible_name:x.name,balance:Number(x.balance)}));
 }
-
 function validISODate(value) {
   const text = String(value || '');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
@@ -459,6 +449,7 @@ CREATE TABLE IF NOT EXISTS notifications (
  resolved_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_user_created ON notifications(user_id,created_at DESC);
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS resolved_by INTEGER REFERENCES users(id);
 
 CREATE TABLE IF NOT EXISTS push_subscriptions (
  id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
@@ -530,6 +521,23 @@ DO $$ BEGIN
   END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS idx_expenses_movement_type ON expenses(movement_type);
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS created_by_user_id INTEGER REFERENCES users(id);
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS checker_user_id INTEGER REFERENCES users(id);
+CREATE INDEX IF NOT EXISTS idx_expenses_checker_user ON expenses(checker_user_id,expense_date DESC) WHERE checker_user_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS checker_fund_transfers (
+ id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+ responsible_user_id INTEGER NOT NULL REFERENCES users(id),
+ checker_user_id INTEGER NOT NULL REFERENCES users(id),
+ project TEXT NOT NULL,
+ transfer_date DATE NOT NULL,
+ amount NUMERIC(12,2) NOT NULL CHECK(amount>0),
+ description TEXT NOT NULL DEFAULT '',
+ created_by_user_id INTEGER NOT NULL REFERENCES users(id),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_checker_fund_transfers_owner ON checker_fund_transfers(responsible_user_id,transfer_date DESC);
+CREATE INDEX IF NOT EXISTS idx_checker_fund_transfers_checker ON checker_fund_transfers(checker_user_id,transfer_date DESC);
+
 CREATE TABLE IF NOT EXISTS audit_log (
  id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
  user_id INTEGER NOT NULL REFERENCES users(id),
@@ -551,6 +559,7 @@ ALTER TABLE personnel ENABLE ROW LEVEL SECURITY;
 ALTER TABLE attendance ENABLE ROW LEVEL SECURITY;
 ALTER TABLE expenses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_log ENABLE ROW LEVEL SECURITY;
+ALTER TABLE checker_fund_transfers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE push_subscriptions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE push_settings ENABLE ROW LEVEL SECURITY;
 `;
